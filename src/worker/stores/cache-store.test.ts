@@ -46,6 +46,23 @@ describe('CacheStore', () => {
     assert.equal(r?.fetchedAt, 100)
   })
 
+  test('writes are serialized: an earlier upsert cannot overwrite a later refresh', async () => {
+    class SlowGetStore extends MemoryKeyValueStore {
+      override async get(key: string) {
+        if (key === 'cache.tasks') await new Promise((resolve) => setTimeout(resolve, 1))
+        return super.get(key)
+      }
+    }
+    const c = new CacheStore(new SlowGetStore())
+    await c.writeTasks('t1', 100, [task('a')])
+    const upsert = c.upsertTask(task('created'))
+    const refresh = c.writeTasks('t1', 200, [task('a')])
+    await Promise.all([upsert, refresh])
+    const cached = await c.readTasks('t1')
+    assert.equal(cached?.fetchedAt, 200)
+    assert.deepEqual(cached?.tasks.map((t) => t.id), ['a'])
+  })
+
   test('statuses expire by maxAgeMs', async () => {
     const c = new CacheStore(new MemoryKeyValueStore())
     await c.writeStatuses('l1', 1000, statuses)

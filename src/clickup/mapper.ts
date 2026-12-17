@@ -15,7 +15,8 @@ import type {
   TaskComment,
   TaskDetail,
   TaskSummary,
-  Team
+  Team,
+  TimeEntryRef
 } from '../shared/model'
 import type {
   AttachmentDto,
@@ -484,6 +485,44 @@ export function mapTaskDetail(dto: TaskDto): TaskDetail {
     attachments,
     customFields
   }
+}
+
+
+// ── Time tracking ─────────────────────────────────────────────────────────
+
+function toTimeEntry(raw: unknown): TimeEntryRef | null {
+  if (!isRecord(raw)) return null
+  const id = idOf(raw.id)
+  const startedAt = numOf(raw.start)
+  const durationMs = numOf(raw.duration)
+  if (id === null || startedAt === null || durationMs === null) return null
+  const task = isRecord(raw.task) ? raw.task : null
+  const description = strOf(raw.description)
+  return {
+    id,
+    taskId: task ? idOf(task.id) : null,
+    taskName: task ? strOf(task.name) : null,
+    startedAt,
+    durationMs,
+    description: description !== null && description !== '' ? description : null
+  }
+}
+
+/**
+ * The `data` object of the time-entry endpoints. ClickUp answers null (or, in some workspaces,
+ * an empty array) for "no running timer"; malformed present entries remain clickup_unavailable.
+ */
+export function parseTimeEntry(json: unknown): TimeEntryRef | null {
+  if (!isRecord(json)) throw malformed('time entry')
+  const data = json.data
+  if (data === null || data === undefined) return null
+  if (Array.isArray(data)) {
+    if (data.length === 0) return null
+    throw malformed('time entry list')
+  }
+  const entry = toTimeEntry(data)
+  if (entry === null) throw malformed('time entry')
+  return entry
 }
 
 // ── Browse ────────────────────────────────────────────────────────────────

@@ -2,7 +2,7 @@
 // Raw DTOs live in ./dto.ts, DTO → model mapping in ./mapper.ts.
 import { PluginError } from '../shared/errors'
 import { commentParts } from '../shared/edit'
-import type { CommentInput, DateValue, Priority, TaskPatch, TaskSummary } from '../shared/model'
+import type { CommentInput, DateValue, Priority, TaskCreateInput, TaskPatch, TaskSummary } from '../shared/model'
 import type { TaskTracker, TaskTrackerFactory } from '../tracker/tracker'
 import { createClickUpHttp, type ClickUpHttp, type FetchLike } from './http'
 import {
@@ -19,6 +19,7 @@ import {
   parseStatuses,
   parseTask,
   parseTaskPage,
+  parseTimeEntry,
   parseTeams,
   parseUser
 } from './mapper'
@@ -183,6 +184,35 @@ export function createClickUpTracker(http: ClickUpHttp): TaskTracker {
       return parseCreatedId(json)
     },
 
+    async createTask(listId, input) {
+      const json = await http.request<unknown>('POST', `/list/${requireId(listId, 'listId')}/task`, {
+        body: createBody(input)
+      })
+      return mapTaskDetail(parseTask(json))
+    },
+
+    async getRunningTimeEntry(teamId) {
+      const json = await http.request<unknown>('GET', `/team/${requireId(teamId, 'teamId')}/time_entries/current`)
+      return parseTimeEntry(json)
+    },
+
+    async startTimeEntry(teamId, taskId) {
+      requireId(taskId, 'taskId')
+      const json = await http.request<unknown>('POST', `/team/${requireId(teamId, 'teamId')}/time_entries/start`, {
+        body: { tid: taskId }
+      })
+      const entry = parseTimeEntry(json)
+      if (entry === null) throw new PluginError('clickup_unavailable', 'ClickUp did not return the timer it started.')
+      return entry
+    },
+
+    async stopTimeEntry(teamId) {
+      const json = await http.request<unknown>('POST', `/team/${requireId(teamId, 'teamId')}/time_entries/stop`, { body: {} })
+      const entry = parseTimeEntry(json)
+      if (entry === null) throw new PluginError('not_found', 'No timer is running.')
+      return entry
+    },
+
     async addComment(taskId, comment) {
       const id = await postComment(http, `/task/${requireId(taskId, 'taskId')}/comment`, comment)
       if (id !== null && comment.mentions.length > 0) {
@@ -244,6 +274,18 @@ export function patchBody(patch: TaskPatch): Record<string, unknown> {
     body.watchers = { add: patch.watchers.add.map(Number), rem: patch.watchers.remove.map(Number) }
   }
   if (patch.parentId !== undefined) body.parent = patch.parentId
+  return body
+}
+
+/** The POST /list/{id}/task body for the Browse composer; unset optional fields are omitted. */
+export function createBody(input: TaskCreateInput): Record<string, unknown> {
+  const body: Record<string, unknown> = { name: input.name }
+  if (input.markdownDescription !== undefined && input.markdownDescription.trim() !== '') {
+    body.markdown_content = input.markdownDescription
+  }
+  if (input.priority !== undefined && input.priority !== null) body.priority = PRIORITY_WIRE[input.priority]
+  if (input.dueDate !== undefined && input.dueDate !== null) Object.assign(body, dateBody('due', input.dueDate))
+  if (input.assignees !== undefined && input.assignees.length > 0) body.assignees = input.assignees.map(Number)
   return body
 }
 

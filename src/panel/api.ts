@@ -1,9 +1,9 @@
 // Panel actions: the only panel code that calls plugin.request or writes atoms after a reply.
 // Views call these functions from onPress/onChange handlers and never talk to the worker themselves.
 import { plugin, read, set, shell, update, type PluginRequests } from 'orca'
-import { fromErrorShape, type ErrorCode, messageOf, PluginError, toErrorShape } from '../shared/errors'
+import { errorCodeOf, fromErrorShape, type ErrorCode, messageOf, PluginError, toErrorShape } from '../shared/errors'
 import type { Result } from '../shared/errors'
-import type { TaskSummary } from '../shared/model'
+import type { TaskDetail, TaskSummary } from '../shared/model'
 import { EMPTY_FILTER, normalizeFilter, normalizePresets, type TaskFilter, type TaskPreset } from '../shared/task-filter'
 import * as s from './state'
 
@@ -12,16 +12,25 @@ type Value<K extends Name> = PluginRequests[K] extends { output: Result<infer T>
 type Input<K extends Name> = PluginRequests[K] extends { input: infer I } ? I : undefined
 
 /** plugin.request with the Result envelope unwrapped: resolves the value or throws PluginError. */
-export async function call<K extends Name>(name: K, ...input: Input<K> extends undefined ? [] : [Input<K>]): Promise<Value<K>> {
+async function requestValue<K extends Name>(name: K, input: unknown, timeoutMs: number): Promise<Value<K>> {
   const request = plugin.request as unknown as (n: string, i?: unknown, o?: { timeoutMs?: number }) => Promise<Result<Value<K>>>
   let answer: Result<Value<K>>
   try {
-    answer = await request(name, input[0], { timeoutMs: 30_000 })
+    answer = await request(name, input, { timeoutMs })
   } catch (error) {
-    throw new PluginError('orca_failed', messageOf(error))
+    throw new PluginError(errorCodeOf(error), messageOf(error))
   }
   if (!answer.ok) throw fromErrorShape(answer.error)
   return answer.value
+}
+
+/** Ordinary ClickUp/control-plane call. Workspace creation can take longer and uses its own timeout. */
+export async function call<K extends Name>(name: K, ...input: Input<K> extends undefined ? [] : [Input<K>]): Promise<Value<K>> {
+  return requestValue(name, input[0], 30_000)
+}
+
+export async function callWithTimeout<K extends Name>(name: K, input: Input<K>, timeoutMs: number): Promise<Value<K>> {
+  return requestValue(name, input, timeoutMs)
 }
 
 export const MESSAGES: Record<ErrorCode, string> = {
@@ -34,13 +43,14 @@ export const MESSAGES: Record<ErrorCode, string> = {
   forbidden: 'Your ClickUp plan does not allow that. Locked fields stay read-only.',
   conflict: 'This task changed in ClickUp. It was reloaded; your text is kept.',
   secrets_unavailable: 'This system has no keychain, so the token cannot be stored safely. On Linux, install and unlock GNOME Keyring or KWallet, then restart Orca.',
-  orca_failed: 'Orca could not finish that action.'
+  orca_failed: 'Orca could not finish that action.',
+  timeout: 'Orca did not answer in time.'
 }
 
 /** What to show for an error: ClickUp's own wording for input errors, a fixed sentence otherwise. */
 export function messageFor(error: unknown): string {
   const shape = toErrorShape(error)
-  return shape.code === 'invalid_input' || shape.code === 'orca_failed' ? shape.message || MESSAGES[shape.code] : MESSAGES[shape.code]
+  return shape.code === 'invalid_input' || shape.code === 'orca_failed' || shape.code === 'conflict' ? shape.message || MESSAGES[shape.code] : MESSAGES[shape.code]
 }
 
 async function run<T>(label: string, work: () => Promise<T>): Promise<T | undefined> {
@@ -58,6 +68,25 @@ async function run<T>(label: string, work: () => Promise<T>): Promise<T | undefi
   }
 }
 
+function resetTaskIntegrations(): void {
+  set(s.time, null)
+  set(s.orcaLinks, {})
+  set(s.orcaOpening, null)
+  set(s.orcaUnlinking, null)
+  set(s.orcaProjectChoices, {})
+  set(s.createTask, {
+    listId: null,
+    open: false,
+    name: '',
+    description: '',
+    priority: 'none',
+    due: '',
+    assignToMe: true,
+    saving: false,
+    error: null
+  })
+}
+
 // ── Auth ───────────────────────────────────────────────────────────────────
 
 export async function loadAuth(): Promise<void> {
@@ -66,6 +95,7 @@ export async function loadAuth(): Promise<void> {
   } catch (error) {
     set(s.notice, { tone: 'danger', text: messageFor(error) })
   }
+  if (read(s.activeTab) === 'settings') void loadOrcaSettings()
 }
 
 export async function connect(): Promise<void> {
@@ -84,6 +114,7 @@ export async function disconnect(): Promise<void> {
   set(s.tasks, null)
   set(s.screen, { name: 'list' })
   resetBrowse()
+  resetTaskIntegrations()
 }
 
 export async function selectTeam(teamId: string): Promise<void> {
@@ -92,6 +123,7 @@ export async function selectTeam(teamId: string): Promise<void> {
   set(s.auth, state)
   set(s.tasks, null)
   resetBrowse()
+  resetTaskIntegrations()
   await loadTasks(true)
   if (read(s.activeTab) === 'browse') void ensureBrowse()
 }
@@ -106,6 +138,7 @@ export async function loadTasks(refresh: boolean): Promise<void> {
     const result = await call('tasks.list', { refresh })
     set(s.tasks, result)
     set(s.tasksError, null)
+    void loadOrcaLinks(result.tasks.slice(0, 100).map((t) => t.id))
     if (result.stale && !refresh) await loadTasks(true)
   } catch (error) {
     const shape = toErrorShape(error)
@@ -142,7 +175,7 @@ export function toggleFiltersOpen(which: 'tasks' | 'browse'): void {
 
 // ── Detail ────────────────────────────────────────────────
 
-export async function openTask(taskId: string, backTo: string | null = null): Promise<void> {
+export async function openTask(taskId: string, backTo: string | null = null, initialTask?: TaskDetail): Promise<void> {
   set(s.screen, { name: 'detail', taskId, backTo })
   set(s.notice, null)
   set(s.detail, { taskId, task: null, statuses: null, error: null })
@@ -151,9 +184,13 @@ export async function openTask(taskId: string, backTo: string | null = null): Pr
   if (read(s.editing)?.taskId !== taskId) set(s.editing, null)
   if (read(s.picker)?.taskId !== taskId) set(s.picker, null)
   set(s.spaceTags, null)
+  set(s.time, { taskId, entry: null, loading: true, error: null, action: null })
+  void loadTimer(taskId)
+  void loadOrcaLinks([taskId], { includeAgents: true })
+  void loadOrcaSettings()
   void loadComments(taskId, false)
   try {
-    const task = await call('tasks.get', { taskId })
+    const task = initialTask?.id === taskId ? initialTask : await call('tasks.get', { taskId })
     const statuses = await call('tasks.statuses', { listId: task.list.id })
     if (!isOpen(taskId)) return
     set(s.detail, { taskId, task, statuses, error: null })
@@ -240,6 +277,8 @@ export async function reloadTask(): Promise<void> {
   const openThreads = Object.entries(read(s.replies)).filter(([, r]) => r.open).map(([id]) => id)
   set(s.detailRefreshing, true)
   set(s.notice, null)
+  void loadTimer(taskId)
+  void loadOrcaLinks([taskId], { refresh: true, includeAgents: true })
   void loadComments(taskId, false)
   try {
     const task = await call('tasks.get', { taskId })
@@ -307,6 +346,274 @@ export async function openAttachment(id: string): Promise<void> {
   await shell.openExternal(url)
 }
 
+// ── Time tracking and Orca execution ──────────────────────────────────────
+
+/** Loads the running ClickUp timer when a detail opens. No polling: elapsed time is rendered by RelativeTime. */
+export async function loadTimer(taskId: string): Promise<void> {
+  update(s.time, (t) =>
+    t?.taskId === taskId ? { ...t, loading: true, error: null } : { taskId, entry: null, loading: true, error: null, action: null }
+  )
+  try {
+    const entry = await call('time.current')
+    update(s.time, (t) => (t?.taskId === taskId ? { ...t, entry, loading: false, error: null } : t))
+  } catch (error) {
+    update(s.time, (t) => (t?.taskId === taskId ? { ...t, loading: false, error: toErrorShape(error) } : t))
+  }
+}
+
+/** Starts this task's timer. The worker does the authoritative singleton check and may answer conflict. */
+export async function startTimer(taskId: string): Promise<void> {
+  const current = read(s.time)
+  if (current?.action) return
+  update(s.time, (t) =>
+    t?.taskId === taskId ? { ...t, action: 'start' as const, error: null } : { taskId, entry: null, loading: false, error: null, action: 'start' as const }
+  )
+  try {
+    const entry = await call('time.start', { taskId })
+    update(s.time, (t) => (t?.taskId === taskId ? { ...t, entry, action: null, error: null } : t))
+    set(s.notice, { tone: 'success', text: 'ClickUp timer started.' })
+  } catch (error) {
+    const shape = toErrorShape(error)
+    update(s.time, (t) => (t?.taskId === taskId ? { ...t, action: null, error: shape } : t))
+    set(s.notice, { tone: 'danger', text: messageFor(error) })
+  }
+}
+
+/** Stops whichever timer is running. Starting on another task afterwards is then a deliberate second press. */
+export async function stopTimer(): Promise<void> {
+  const state = read(s.time)
+  if (!state || state.action) return
+  const taskId = state.taskId
+  update(s.time, (t) => (t?.taskId === taskId ? { ...t, action: 'stop' as const, error: null } : t))
+  try {
+    await call('time.stop')
+    update(s.time, (t) => (t?.taskId === taskId ? { ...t, entry: null, action: null, error: null } : t))
+    set(s.notice, { tone: 'success', text: 'ClickUp timer stopped.' })
+    void reloadTask()
+  } catch (error) {
+    const shape = toErrorShape(error)
+    update(s.time, (t) => (t?.taskId === taskId ? { ...t, action: null, error: shape } : t))
+    set(s.notice, { tone: 'danger', text: messageFor(error) })
+  }
+}
+
+let nextOrcaLinksRun = 1
+const orcaLinksRunByTask = new Map<string, number>()
+
+/**
+ * Loads stored task ↔ Orca workspace links. An absent map value means no link, not "unknown"; links
+ * never load in the background and the read is skipped entirely when there is nothing stored.
+ */
+export async function loadOrcaLinks(taskIds: string[], options: { refresh?: boolean; includeAgents?: boolean } = {}): Promise<void> {
+  const wanted = [...new Set(taskIds.filter((id) => id !== ''))].slice(0, 100)
+  const wantsAgents = options.includeAgents === true
+  const current = read(s.orcaLinks)
+  const missing = wanted.filter((id) => options.refresh === true || current[id] === undefined || (wantsAgents && !current[id]!.agentsLoaded))
+  if (missing.length === 0) return
+  const run = nextOrcaLinksRun++
+  for (const id of missing) orcaLinksRunByTask.set(id, run)
+  const currentRun = (id: string) => orcaLinksRunByTask.get(id) === run
+  update(s.orcaLinks, (all) => {
+    const next = { ...all }
+    for (const id of missing) {
+      next[id] = { links: next[id]?.links ?? [], loading: true, error: null, agentsLoaded: next[id]?.agentsLoaded ?? false }
+    }
+    return next
+  })
+  try {
+    const result = await call('orca.links', { taskIds: missing, includeAgents: wantsAgents })
+    update(s.orcaLinks, (all) => {
+      const next = { ...all }
+      for (const id of missing) {
+        if (!currentRun(id)) continue
+        const previous = next[id]
+        const incoming = result[id] ?? []
+        const links = wantsAgents
+          ? incoming
+          : incoming.map((link) => {
+              const before = previous?.links.find((l) => l.workspaceId === link.workspaceId)
+              return before && before.agents.length > 0 ? { ...link, agents: before.agents } : link
+            })
+        next[id] = { links, loading: false, error: null, agentsLoaded: wantsAgents }
+      }
+      return next
+    })
+  } catch (error) {
+    update(s.orcaLinks, (all) => {
+      const next = { ...all }
+      for (const id of missing) {
+        if (!currentRun(id)) continue
+        next[id] = { links: next[id]?.links ?? [], loading: false, error: toErrorShape(error), agentsLoaded: next[id]?.agentsLoaded ?? false }
+      }
+      return next
+    })
+  }
+}
+
+export async function refreshOrcaLinks(taskId: string): Promise<void> {
+  const detailOpen = isOpen(taskId)
+  await loadOrcaLinks([taskId], { refresh: true, includeAgents: detailOpen })
+}
+
+/** Remembers a project selection in the open detail until Start makes it the per-List choice. */
+export function chooseTaskOrcaProject(taskId: string, selectValue: string): void {
+  update(s.orcaProjectChoices, (all) => ({ ...all, [taskId]: selectValue }))
+}
+
+/** Creates an Orca workspace for the open ClickUp task and starts the configured agent when set. */
+export async function startOrca(taskId: string): Promise<void> {
+  if (read(s.orcaStarting)) return
+  set(s.orcaStarting, true)
+  set(s.notice, null)
+  try {
+    const overrideKey = read(s.orcaProjectChoices)[taskId]
+    const override = overrideKey ? s.parseOrcaProjectKey(overrideKey) : null
+    // Do not drop a stale choice here: the worker validates it against fresh projects, so a
+    // removed project becomes an explicit error instead of silently starting in the fallback.
+    const validOverride = override?.projectId ? override : null
+    const input = validOverride?.projectId
+      ? { taskId, projectId: validOverride.projectId, projectHostId: validOverride.projectHostId }
+      : { taskId }
+    const result = await callWithTimeout('orca.start', input, 120_000)
+    update(s.orcaLinks, (all) => {
+      const existing = all[taskId]?.links ?? []
+      return {
+        ...all,
+        [taskId]: {
+          links: [result.link, ...existing.filter((l) => l.workspaceId !== result.link.workspaceId)],
+          loading: false,
+          error: null,
+          agentsLoaded: false
+        }
+      }
+    })
+    void loadOrcaLinks([taskId], { refresh: true, includeAgents: true })
+    // The worker has now persisted/cleared the per-List choice. Refresh that authoritative state,
+    // then drop the temporary detail override so a default-following choice really follows it.
+    void loadOrcaSettings(true).then(() => {
+      update(s.orcaProjectChoices, (all) => {
+        const next = { ...all }
+        delete next[taskId]
+        return next
+      })
+    })
+    if (result.agentWarning) {
+      set(s.notice, { tone: 'warning', text: `Workspace created, but the agent did not start: ${result.agentWarning}` })
+    } else {
+      set(s.notice, {
+        tone: 'success',
+        text: result.agentStarted ? 'Orca workspace created and agent started.' : 'Orca workspace created.'
+      })
+    }
+  } catch (error) {
+    const shape = toErrorShape(error)
+    set(s.notice, {
+      tone: shape.code === 'timeout' ? 'warning' : 'danger',
+      text:
+        shape.code === 'timeout'
+          ? 'Orca is taking longer than two minutes. If creation is still running in the background, the workspace appears here when it finishes.'
+          : messageFor(error)
+    })
+  } finally {
+    set(s.orcaStarting, false)
+  }
+}
+
+export async function openOrcaWorkspace(workspaceId: string): Promise<void> {
+  if (read(s.orcaOpening) !== null) return
+  set(s.orcaOpening, workspaceId)
+  try {
+    await call('orca.open', { workspaceId })
+  } catch (error) {
+    set(s.notice, { tone: 'danger', text: messageFor(error) })
+  } finally {
+    set(s.orcaOpening, null)
+  }
+}
+
+/** Removes a removed-workspace history card. This changes only plugin bookkeeping, never the workspace. */
+export async function unlinkOrcaWorkspace(taskId: string, workspaceId: string): Promise<void> {
+  if (read(s.orcaUnlinking) !== null) return
+  set(s.orcaUnlinking, workspaceId)
+  try {
+    await call('orca.unlink', { workspaceId })
+    update(s.orcaLinks, (all) => {
+      const entry = all[taskId]
+      if (!entry) return all
+      return {
+        ...all,
+        [taskId]: {
+          ...entry,
+          links: entry.links.filter((link) => link.workspaceId !== workspaceId && link.workspaceListId !== workspaceId)
+        }
+      }
+    })
+  } catch (error) {
+    set(s.notice, { tone: 'danger', text: messageFor(error) })
+  } finally {
+    set(s.orcaUnlinking, null)
+  }
+}
+
+/** Orca Git project/agent defaults. Loaded once and refreshed explicitly from Settings or task start failures. */
+export async function loadOrcaSettings(force = false): Promise<void> {
+  const state = read(s.orcaSettings)
+  if (state.loading || (!force && state.data)) return
+  update(s.orcaSettings, (x) => ({ ...x, loading: true, error: null }))
+  try {
+    const before = read(s.orcaSettings).data
+    const draftBefore = read(s.orcaAgentDraft)
+    const data = await call('orca.settings')
+    update(s.orcaSettings, (x) => ({ ...x, data, loading: false, error: null }))
+    if (before === null || draftBefore.trim() === (before.agent ?? '')) set(s.orcaAgentDraft, data.agent)
+  } catch (error) {
+    update(s.orcaSettings, (x) => ({ ...x, loading: false, error: toErrorShape(error) }))
+  }
+}
+
+async function saveOrcaSettings(
+  projectId: string | null,
+  projectHostId: string | null,
+  agent: string,
+  options: { preserveAgentDraft?: boolean } = {}
+): Promise<void> {
+  if (read(s.orcaSettings).saving) return
+  const draftBeforeSave = read(s.orcaAgentDraft)
+  update(s.orcaSettings, (x) => ({ ...x, saving: true, error: null, notice: null }))
+  try {
+    const data = await call('orca.saveSettings', { projectId, projectHostId, agent })
+    update(s.orcaSettings, (x) => ({ ...x, data, saving: false, error: null, notice: 'Orca task settings saved.' }))
+    set(s.orcaAgentDraft, options.preserveAgentDraft === true ? draftBeforeSave : data.agent)
+  } catch (error) {
+    update(s.orcaSettings, (x) => ({ ...x, saving: false, error: toErrorShape(error) }))
+    set(s.notice, { tone: 'danger', text: messageFor(error) })
+  }
+}
+
+export async function chooseOrcaProject(selectValue: string): Promise<void> {
+  const chosen = s.parseOrcaProjectKey(selectValue)
+  // Choosing a project is a complete setting change by itself. It must not silently publish an
+  // unfinished agent edit, and the answer must not erase that edit either.
+  const savedAgent = read(s.orcaSettings).data?.agent ?? ''
+  await saveOrcaSettings(chosen.projectId, chosen.projectHostId, savedAgent, { preserveAgentDraft: true })
+}
+
+export function patchOrcaAgentDraft(value: string): void {
+  set(s.orcaAgentDraft, value)
+}
+
+export async function saveOrcaAgent(): Promise<void> {
+  const data = read(s.orcaSettings).data
+  await saveOrcaSettings(data?.projectId ?? null, data?.projectHostId ?? null, read(s.orcaAgentDraft).trim())
+}
+
+/** Sends the user from a task-detail setup warning to the Orca section in Settings. */
+export function openOrcaSettings(): void {
+  set(s.screen, { name: 'list' })
+  setTab('settings')
+  void loadOrcaSettings(true)
+}
+
 // ── Browse ─────────────────────────────────────────────────────────────────
 
 let browseRun = 0
@@ -324,6 +631,7 @@ export function resetBrowse(): void {
 export function setTab(tab: s.Tab): void {
   set(s.activeTab, tab)
   if (tab === 'browse') void ensureBrowse()
+  if (tab === 'settings') void loadOrcaSettings()
 }
 
 /** Loads what the Browse tab shows when it has not loaded yet. */
@@ -441,6 +749,7 @@ export async function loadBrowsePage(reset: boolean): Promise<void> {
   try {
     const result = await call('browse.tasks', { listId: list.id, page, includeClosed })
     if (run !== listRun) return
+    void loadOrcaLinks(result.tasks.slice(0, 100).map((t) => t.id))
     update(s.browseTasks, (b) => {
       if (!b || b.listId !== list.id) return b
       const known = new Set(reset ? [] : b.tasks.map((t) => t.id))

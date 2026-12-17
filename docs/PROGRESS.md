@@ -1,43 +1,130 @@
 # Implementation progress
 
-_Last updated: 2026-12-18 · branch `feat/orca-workflows-time-tracking`_
+_Last updated: 2026-12-18 06:19 +07 · branch `feat/orca-workflows-time-tracking` · target `v0.2.0`_
 
 ## Current state
 
-- Repo analyzed. Existing v0.1.5 plugin already has auth, My Tasks, Browse, detail editing,
-  checklists, subtasks, attachments, comments, caching and tests.
-- Research completed:
-  - Orca host API 1.10 / manifest capabilities (`workspace:read`, `workspace:write`,
-    `workspace:create`, `agent:read`, `agent:launch`) support project listing, workspace creation,
-    workspace opening, agent launch/status.
-  - ClickUp API v2 supports top-level task creation and time tracking current/start/stop endpoints.
-- Product/technical spec written at `docs/SPEC.md`.
-- Implementation branch created: `feat/orca-workflows-time-tracking`.
+Implementation is functionally complete. The branch extends the v0.1.5 ClickUp panel into a
+task-to-execution workflow:
 
-## Decisions locked
+1. create top-level ClickUp tasks from an open Browse List;
+2. inspect, start and stop the authenticated user's current ClickUp timer;
+3. create a linked Orca Git worktree from a task and optionally start one configured coding agent;
+4. reopen linked workspaces and show workspace/agent state without polling.
 
-1. Implement three end-to-end feature groups in this branch:
-   - Create top-level ClickUp tasks from an open Browse List.
-   - Start/stop ClickUp time tracking in task detail.
-   - Create/link/open Orca workspaces and optionally launch a configured coding agent from a task.
-2. Do not add polling, status-bar counters or automations in this branch.
-3. Keep agent optional in settings. Blank agent creates the workspace only.
-4. Never silently stop a running ClickUp timer on another task.
-5. Create the Orca workspace before launching the agent, so agent failure cannot lose the workspace.
+The implementation includes worker-side validation, ClickUp/Orca error classification, durable task
+↔ workspace links, per-ClickUp-List project choices, creation concurrency protection, prompt/name
+redaction and bounding, regression tests, component-render scenarios, README/spec/architecture
+documentation, and refreshed catalog metadata and cover art.
 
-## Next concrete steps
+## Delivered feature details
 
-1. Run baseline verification (`orca plugin test .`, `tsc`, `orca plugin check . --json`).
-2. Extend shared model, ClickUp tracker/mapper and tests for task creation + time entries.
-3. Add worker services/stores/protocol/handlers for time tracking and Orca integration.
-4. Update manifest capabilities/events and implement panel UI.
-5. Test, render-check, fix UX/layout issues, update docs/README/manifest version.
+### ClickUp task creation
 
-## Verification log
+- Inline composer in a selected Browse List.
+- Name, Markdown description, priority, natural due date and assign-to-me.
+- Shared bounds and strict worker validation; ClickUp receives `markdown_content`, numeric assignee
+  ids and epoch-ms dates with `due_date_time`.
+- Success refreshes Browse, opens the fresh detail and upserts the cached My Tasks row when assigned
+  to the connected user.
 
-- Baseline before implementation: `orca plugin test .` 214/214 pass; `npx -y -p typescript@5.9.3 tsc -p . --noEmit` pass; `orca plugin check . --json` pass.
+### ClickUp time tracking
+
+- `current`, `start` and `stop` use ClickUp's team time-entry endpoints.
+- Timer starts are serialized in the worker and re-check the authoritative singleton before writing.
+- A timer on another task is shown explicitly and is never silently replaced.
+- Concurrent current reads share one in-flight request. Elapsed time is rendered locally; there is no
+  polling loop.
+- Stop refreshes task detail because ClickUp's tracked-time total changes.
+
+### Orca workspace and agent handoff
+
+- Visible Git projects only; folder projects are excluded, and hidden projects are excluded on hosts
+  that expose the hidden flag. One visible project is an unpersisted convenience default.
+- Settings store a global project/agent default atomically. Detail-page project choices are temporary
+  until Start; successful Start validates and remembers them per ClickUp List. Choosing the global
+  default clears the per-List override.
+- Creation is one integrated `workspace.create({ projectId, hostId, name, agent, prompt, open:false })`
+  host call. Orca sequences agent launch after project setup; the plugin does not race a separate
+  launch step and does not skip setup silently.
+- One creation per task is in flight at a time. Identical simultaneous starts share it; simultaneous
+  starts with conflicting explicit projects return `conflict` rather than creating two workspaces.
+  A later deliberate press may create another workspace.
+- If the workspace was created but agent launch failed, the created workspace is recovered by id or a
+  trustworthy before/after diff, linked, and returned with `agentWarning`.
+- Links store runtime/list workspace ids, project id + host id, branch/path, agent, terminal id and
+  creation time. Open accepts only plugin-linked workspaces and prefers the public list id.
+- Removed workspaces remain dismissible history. A truncated workspace list makes absence unknown,
+  never falsely removed. `orca.unlink` edits only plugin bookkeeping.
+- `workspace.removed` and `agent.status.changed` produce targeted `orca.changed` panel events; there
+  are no hooks, terminal capabilities, automations or background polling.
+
+### Prompt and credential safety
+
+- Workspace names and agent prompts strip terminal-control/invisible characters and are bounded to
+  Orca's host limits.
+- ClickUp content is framed as untrusted requirements/data. A random per-start end marker prevents
+  task text from convincingly imitating the prompt boundary.
+- The prompt explicitly says not to seek or use a ClickUp token, permits only read-only use of an
+  already configured ClickUp tool, and forbids ClickUp writes.
+- Exact saved-token copies and token-shaped `pk_...` strings are redacted from user-controlled fields
+  before bounding, so truncation cannot leak a partial credential. Regression coverage is in
+  `src/worker/services/orca-service.test.ts` and `src/shared/orca-prompt.test.ts`.
+
+## Corrected decisions since the first plan
+
+- Original decision 5 (“create the workspace before launching the agent”) was superseded by Orca's
+  integrated `workspace.create(agent,prompt)` operation, because the host sequences setup and launch
+  correctly. The safety goal is preserved by recovering/linking partial creation failures.
+- Initial simultaneous-start semantics were tightened: different simultaneous explicit projects now
+  conflict instead of producing two workspaces.
+- The engine floor remains Orca `>=1.4.259` because that line exposes integrated workspace creation.
+  Workspace-scoped agent rows use host API 1.10 opportunistically; older supported hosts degrade to
+  aggregate workspace state.
+- Hidden-project filtering is best-effort on API 1.8 because the public `hidden` flag appears later;
+  folder projects are always excluded.
+- No terminal or notification capabilities were added. Notifications/automations remain deliberate
+  non-goals for v0.2.
+
+## Verification log — final non-visual pass, 2026-12-18 06:16–06:18 +07
+
+| Check | Result |
+|---|---|
+| `ORCA_BACKGROUND_LAUNCH=1 orca plugin test .` | **pass**: 285/285 tests, 54 suites, 21 files, 0 failures |
+| TypeScript 5.9.3 compiler API with `noEmit` | **pass**: 76 files, 0 diagnostics |
+| `ORCA_BACKGROUND_LAUNCH=1 orca plugin check . --json` | **pass**: valid manifest, 29/29 rendered scenarios, 0 errors, 0 issues, 0 warnings |
+| `ORCA_BACKGROUND_LAUNCH=1 orca plugin validate . --json` | **pass**: valid manifest, 0 errors |
+| `assets/cover.png` rendered from `.orca/art/cover.html` at 1600×1000 | visually inspected; updated to show time tracking and the Orca workspace/agent handoff |
+
+Notes:
+
+- The TypeScript check used the compiler API directly rather than the raw `tsc` executable because
+  the shared Orca machine rules forbid raw `tsc` there. It is equivalent for this standalone plugin
+  (`noEmit`, strict project config, TypeScript 5.9.3).
+- `plugin check` validates real rendered component trees for every scenario, but scenario PNG visual
+  review with `orca plugin shot --scenario ...` requires Orca's desktop window to be hidden or
+  minimized. The window was visible when attempted, so that final visual pass remains pending rather
+  than being falsely claimed.
+
+## Remaining release closure steps
+
+1. Capture and inspect representative scenario PNGs once Orca's window can be hidden/minimized:
+   at minimum `detailOrcaProjectChoice`, `detailTimerRunning`, `browseList`, `settingsTab`, and
+   `detailOrcaRemoved`/`detailOrcaUnknown`.
+2. Commit the implementation on `feat/orca-workflows-time-tracking` after final review.
+3. Do not tag or publish until the user explicitly asks for release/push.
+
+## Product limitations intentionally kept in v0.2
+
+- Personal API token, not OAuth; one ClickUp account/Workspace selection at a time.
+- No custom-field editing or create-time custom fields.
+- Current timer only; no manual entries or time-entry history editing.
+- No automatic ClickUp status/comment synchronization after agent completion.
+- No Orca Tasks-page integration (`contributes.taskSources` is still reserved upstream).
+- No workspace deletion, agent stopping/resuming, hooks, automations, status-bar counters or polling.
 
 ## Notes for context compaction
 
 Read `docs/SPEC.md` first, then this file. Inspect `git status` and recent commits before continuing.
-Keep this file updated after every significant step, especially before compaction or ending a turn.
+At the time this file was updated, implementation was uncommitted but all non-visual validation was
+green as recorded above.

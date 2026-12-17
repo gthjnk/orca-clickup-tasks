@@ -8,7 +8,11 @@ import {
 import type {
   AuthState,
   EditableField,
+  OrcaIntegrationSettings,
+  OrcaWorkspaceLinkState,
   Person,
+  Priority,
+  TimeEntryRef,
   SpaceChildren,
   SpaceRef,
   StatusOption,
@@ -134,6 +138,75 @@ export const descriptionExpanded = atom<boolean>('descriptionExpanded', false)
 /** True while the detail's reload button is fetching. */
 export const detailRefreshing = atom<boolean>('detailRefreshing', false)
 
+
+// ── Time tracking and Orca execution ──────────────────────────────────────
+
+/** The running ClickUp timer as loaded for the open detail. `action` disables the write buttons. */
+export interface TimeState {
+  taskId: string
+  entry: TimeEntryRef | null
+  loading: boolean
+  error: PluginErrorShape | null
+  action: 'start' | 'stop' | null
+}
+export const time = atom<TimeState | null>('time', null)
+
+/** Live Orca workspace links per task id. Presence of an entry means it was loaded (even empty). */
+export interface OrcaLinkEntry {
+  links: OrcaWorkspaceLinkState[]
+  loading: boolean
+  error: PluginErrorShape | null
+  /** True once this entry was loaded through the per-workspace agents path, not only workspace.list. */
+  agentsLoaded: boolean
+}
+export const orcaLinks = atom<Record<string, OrcaLinkEntry>>('orcaLinks', {})
+export const orcaStarting = atom<boolean>('orcaStarting', false)
+export const orcaOpening = atom<string | null>('orcaOpening', null)
+export const orcaUnlinking = atom<string | null>('orcaUnlinking', null)
+/** Explicit per-task project selections before Start, keyed by task id. Not persisted; successful starts persist per List in the worker. */
+export const orcaProjectChoices = atom<Record<string, string>>('orcaProjectChoices', {})
+
+/** Settings for the task → Orca workspace flow, loaded on demand. */
+export interface OrcaSettingsState {
+  data: OrcaIntegrationSettings | null
+  loading: boolean
+  saving: boolean
+  error: PluginErrorShape | null
+  notice: string | null
+}
+export const orcaSettings = atom<OrcaSettingsState>('orcaSettings', {
+  data: null,
+  loading: false,
+  saving: false,
+  error: null,
+  notice: null
+})
+export const orcaAgentDraft = atom<string>('orcaAgentDraft', '')
+
+/** Inline Browse composer for a new top-level task. Not persisted: drafts are short-lived. */
+export interface CreateTaskState {
+  listId: string | null
+  open: boolean
+  name: string
+  description: string
+  priority: 'none' | Priority
+  due: string
+  assignToMe: boolean
+  saving: boolean
+  error: string | null
+}
+export const createTask = atom<CreateTaskState>('createTask', {
+  listId: null,
+  open: false,
+  name: '',
+  description: '',
+  priority: 'none',
+  due: '',
+  assignToMe: true,
+  saving: false,
+  error: null
+})
+
 // ── Detail editing (Phase 8a) ─────────────────────────────────────────────
 
 /** One field edits at a time; 8a uses EditableField values, 8b adds wider keys. Persisted so an
@@ -227,6 +300,26 @@ export function findList(tree: BrowseTree, key: string): { id: string; name: str
     }
   }
   return null
+}
+
+// ── Orca settings helpers ────────────────────────────────────────────────
+
+/** Select values cannot be objects; encode the project id + host id pair as JSON. */
+export function orcaProjectKey(projectId: string, hostId: string | null): string {
+  return JSON.stringify([projectId, hostId])
+}
+
+export function parseOrcaProjectKey(value: string): { projectId: string | null; projectHostId: string | null } {
+  if (value === '' || value === 'none') return { projectId: null, projectHostId: null }
+  try {
+    const parsed = JSON.parse(value) as unknown
+    if (Array.isArray(parsed) && typeof parsed[0] === 'string' && (parsed[1] === null || typeof parsed[1] === 'string')) {
+      return { projectId: parsed[0], projectHostId: parsed[1] }
+    }
+  } catch {
+    // fall through to no selection
+  }
+  return { projectId: null, projectHostId: null }
 }
 
 // ── Derived ────────────────────────────────────────────────────────────────

@@ -11,7 +11,8 @@ import './protocol'
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(
     plugin.on('auth.changed', (state) => set(s.auth, state)),
-    plugin.on('tasks.changed', () => void api.loadTasks(false))
+    plugin.on('tasks.changed', () => void api.loadTasks(false)),
+    plugin.on('orca.changed', ({ taskId }) => void api.refreshOrcaLinks(taskId))
   )
   void boot()
 }

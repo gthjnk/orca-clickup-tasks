@@ -6,6 +6,7 @@ import * as s from '../state'
 import { Comments } from './detail/Comments'
 import { Description } from './detail/Description'
 import { Header } from './detail/Header'
+import { OrcaSection } from './detail/OrcaSection'
 import { Properties } from './detail/Properties'
 import { Checklists } from './detail/Checklists'
 import { Subtasks } from './detail/Subtasks'
@@ -16,6 +17,7 @@ function Body({ task, detail }: { task: TaskDetail; detail: s.DetailState }) {
   return (
     <Stack gap="md">
       <Properties task={task} detail={detail} />
+      <OrcaSection task={task} />
       <Description task={task} />
       <Checklists task={task} />
       <Subtasks task={task} />

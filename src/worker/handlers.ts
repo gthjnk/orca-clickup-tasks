@@ -10,10 +10,13 @@ import type {
   DateValue,
   Person,
   Priority,
+  TaskCreateInput,
   TaskPatch
 } from '../shared/model'
 import type { Clipboard, PanelPoster } from './ports'
 import type { AuthService } from './services/auth-service'
+import type { OrcaService } from './services/orca-service'
+import type { TimeService } from './services/time-service'
 import type { EditService } from './services/edit-service'
 import type { TaskService } from './services/task-service'
 
@@ -21,6 +24,8 @@ export interface Services {
   auth: AuthService
   tasks: TaskService
   edit: EditService
+  time: TimeService
+  orca: OrcaService
   clipboard: Clipboard
   /** Current time, for the 'tasks.changed' that follows cache.clear. */
   clock: () => number
@@ -239,6 +244,101 @@ export function parseCommentInput(value: unknown): CommentInput {
   return { text, mentions: v.mentions.map(parsePerson) }
 }
 
+/** A task-creation payload from the panel, strictly validated; unknown keys refuse the whole write. */
+export function parseTaskCreateInput(value: unknown): TaskCreateInput {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new PluginError('invalid_input', 'New task must be an object.')
+  }
+  const v = value as Record<string, unknown>
+  const input: TaskCreateInput = { name: requireName(v.name, 'Task name') }
+  for (const key of Object.keys(v)) {
+    switch (key) {
+      case 'name':
+        break
+      case 'markdownDescription':
+        input.markdownDescription = optionalText(v.markdownDescription, 'Description', MAX_DESCRIPTION)
+        break
+      case 'priority':
+        if (v.priority !== undefined && v.priority !== null && (typeof v.priority !== 'string' || !PRIORITIES.includes(v.priority))) {
+          throw new PluginError('invalid_input', 'Bad priority.')
+        }
+        if (v.priority !== undefined) input.priority = v.priority as Priority | null
+        break
+      case 'dueDate':
+        input.dueDate = optionalDate(v.dueDate, 'Due date')
+        break
+      case 'assignees': {
+        if (v.assignees === undefined) break
+        const ids = idList(v.assignees, 'Assignees')
+        if (ids.length > 20 || ids.some((id) => !/^(0|[1-9]\d*)$/.test(id) || !Number.isSafeInteger(Number(id)))) {
+          throw new PluginError('invalid_input', 'Assignees must be ClickUp member ids.')
+        }
+        input.assignees = ids
+        break
+      }
+      default:
+        throw new PluginError('invalid_input', `Unknown new-task key "${key}".`)
+    }
+  }
+  return input
+}
+
+/** A bounded list of task ids for link enrichment. */
+function parseTaskIds(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new PluginError('invalid_input', 'taskIds must be a list.')
+  if (value.length > 100) throw new PluginError('invalid_input', 'At most 100 task ids.')
+  const ids = new Set<string>()
+  for (const item of value) {
+    if (typeof item !== 'string' || item.trim() === '') throw new PluginError('invalid_input', 'taskIds must be task ids.')
+    ids.add(item)
+  }
+  return [...ids]
+}
+
+/** Start input: an optional explicit project/host pair for this task's List. Unknown keys are refused. */
+function parseOrcaStartInput(value: unknown): { taskId: string; projectChoice?: { projectId: string; projectHostId: string | null } } {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new PluginError('invalid_input', 'Orca start input must be an object.')
+  }
+  const v = value as Record<string, unknown>
+  for (const key of Object.keys(v)) {
+    if (!['taskId', 'projectId', 'projectHostId'].includes(key)) throw new PluginError('invalid_input', `Unknown Orca start key "${key}".`)
+  }
+  const taskId = requireString(v.taskId, 'taskId')
+  if (v.projectId === undefined) {
+    if (v.projectHostId !== undefined) throw new PluginError('invalid_input', 'projectHostId requires projectId.')
+    return { taskId }
+  }
+  if (typeof v.projectId !== 'string' || v.projectId.trim() === '') throw new PluginError('invalid_input', 'projectId must be an id.')
+  if (v.projectHostId !== null && typeof v.projectHostId !== 'string') throw new PluginError('invalid_input', 'projectHostId must be an id or null.')
+  return { taskId, projectChoice: { projectId: v.projectId, projectHostId: v.projectHostId ?? null } }
+}
+
+/** Orca execution settings: agent is a command name, not shell text; newlines are never valid. */
+export function parseOrcaSettingsInput(value: unknown): { projectId: string | null; projectHostId: string | null; agent: string } {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new PluginError('invalid_input', 'Orca settings must be an object.')
+  }
+  const v = value as Record<string, unknown>
+  for (const key of Object.keys(v)) {
+    if (!['projectId', 'projectHostId', 'agent'].includes(key)) throw new PluginError('invalid_input', `Unknown Orca settings key "${key}".`)
+  }
+  const nullableId = (x: unknown, field: string): string | null => {
+    if (x === null) return null
+    if (typeof x !== 'string' || x.trim() === '') throw new PluginError('invalid_input', `${field} must be an id or null.`)
+    return x
+  }
+  const agent = typeof v.agent === 'string' ? v.agent.trim() : ''
+  if (typeof v.agent !== 'string' || agent.length > 64 || (agent !== '' && !/^[a-z0-9][a-z0-9._-]*$/.test(agent))) {
+    throw new PluginError('invalid_input', 'Agent must be one command name such as devin, claude or codex.')
+  }
+  return {
+    projectId: nullableId(v.projectId, 'projectId'),
+    projectHostId: nullableId(v.projectHostId, 'projectHostId'),
+    agent
+  }
+}
+
 function optionalEpochMs(value: unknown, field: string): number | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new PluginError('invalid_input', `${field} must be epoch ms.`)
@@ -287,6 +387,35 @@ export function registerHandlers(orca: OrcaWorkerApi, s: Services): void {
       return { ok: true as const }
     })
   )
+
+  handle('tasks.create', (input) =>
+    r('tasks.create', () =>
+      s.edit.createTask(requireString(input?.listId, 'listId'), parseTaskCreateInput(input?.task))
+    )
+  )
+
+  handle('time.current', () => r('time.current', () => s.time.current()))
+  handle('time.start', (input) => r('time.start', () => s.time.start(requireString(input?.taskId, 'taskId'))))
+  handle('time.stop', () => r('time.stop', () => s.time.stop()))
+
+  handle('orca.settings', () => r('orca.settings', () => s.orca.settings()))
+  handle('orca.saveSettings', (input) => r('orca.saveSettings', () => s.orca.saveSettings(parseOrcaSettingsInput(input))))
+  handle('orca.links', (input) =>
+    r('orca.links', () => {
+      if (input?.includeAgents !== undefined && typeof input.includeAgents !== 'boolean') {
+        throw new PluginError('invalid_input', 'includeAgents must be true or false.')
+      }
+      return s.orca.links(parseTaskIds(input?.taskIds), input?.includeAgents === true)
+    })
+  )
+  handle('orca.start', (input) =>
+    r('orca.start', () => {
+      const parsed = parseOrcaStartInput(input)
+      return s.orca.start(parsed.taskId, parsed.projectChoice)
+    })
+  )
+  handle('orca.open', (input) => r('orca.open', () => s.orca.open(requireString(input?.workspaceId, 'workspaceId'))))
+  handle('orca.unlink', (input) => r('orca.unlink', () => s.orca.unlink(requireString(input?.workspaceId, 'workspaceId'))))
 
   handle('tasks.patch', (input) =>
     r('tasks.patch', () =>

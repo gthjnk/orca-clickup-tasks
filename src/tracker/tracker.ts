@@ -12,6 +12,8 @@ import type {
   SpaceRef,
   StatusOption,
   TaskComment,
+  TaskCreateInput,
+  TimeEntryRef,
   TaskDetail,
   TaskPatch,
   TaskSummary,
@@ -57,6 +59,16 @@ export interface TaskTracker {
   checklist(taskId: string, action: ChecklistAction): Promise<void>
   /** Creates a subtask of `parentId` in `listId`; answers the new task's id. */
   createSubtask(listId: string, parentId: string, name: string): Promise<string>
+
+  /** Creates a top-level task in `listId`; answers the created task in detail shape. */
+  createTask(listId: string, input: TaskCreateInput): Promise<TaskDetail>
+
+  /** The authenticated user's running time entry, or null. Negative duration means running. */
+  getRunningTimeEntry(teamId: string): Promise<TimeEntryRef | null>
+  /** Starts the authenticated user's timer on a task. */
+  startTimeEntry(teamId: string, taskId: string): Promise<TimeEntryRef>
+  /** Stops the authenticated user's running timer; answers the completed entry. */
+  stopTimeEntry(teamId: string): Promise<TimeEntryRef>
 
   addComment(taskId: string, comment: CommentInput): Promise<void>
   replyComment(commentId: string, comment: CommentInput): Promise<void>

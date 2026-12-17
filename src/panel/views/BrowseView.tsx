@@ -2,6 +2,7 @@
 import { Button, Callout, EmptyState, Heading, Row, Skeleton, Stack, Text, Tree, read } from 'orca'
 import * as api from '../api'
 import * as s from '../state'
+import { CreateTaskForm, NewTaskButton } from './CreateTaskForm'
 import { FilterPanel } from './FilterPanel'
 import { TaskGroups } from './TaskRow'
 
@@ -103,10 +104,11 @@ export function BrowseView() {
   if (!list) return <BrowseTree />
   return (
     <Stack gap="md">
-      <Row>
+      <Row justify="between" align="center">
         <Button variant="ghost" size="sm" onPress={api.closeList}>
           ← All lists
         </Button>
+        <NewTaskButton listId={list.id} compact />
       </Row>
       <Stack gap="none">
         <Heading level={2}>{list.name}</Heading>
@@ -114,6 +116,7 @@ export function BrowseView() {
           {list.breadcrumb}
         </Text>
       </Stack>
+      <CreateTaskForm listId={list.id} />
       <FilterPanel
         which="browse"
         filter={filter}

@@ -1,7 +1,7 @@
 // Test doubles for the worker's ports. Test-only: never imported by production code.
 import type { PluginPanelEvents } from 'orca'
 import type {
-  ChecklistAction, ClickUpUser, CommentCursor, CommentInput, CommentPage, Person, SpaceChildren, SpaceRef, StatusOption, TaskComment, TaskDetail, TaskPatch, TaskSummary, Team
+  ChecklistAction, ClickUpUser, CommentCursor, CommentInput, CommentPage, Person, SpaceChildren, SpaceRef, StatusOption, TaskComment, TaskCreateInput, TaskDetail, TaskPatch, TaskSummary, Team, TimeEntryRef
 } from '../../shared/model'
 import type { TaskTracker } from '../../tracker/tracker'
 import type { PanelPoster, SecretStore } from '../ports'
@@ -63,6 +63,10 @@ export class FakeTracker implements TaskTracker {
   members: Person[] = [{ id: 'u1', name: 'Linh N.', initials: 'LN' }]
   spaceTags: string[] = ['backend', 'billing']
   nextSubtaskId = 'sub1'
+  nextCreatedTaskId = 'created1'
+  runningTimeEntry: TimeEntryRef | null = null
+  startedTimeEntry: TimeEntryRef = { id: 'time1', taskId: null, taskName: null, startedAt: 1000, durationMs: -1, description: null }
+  stoppedTimeEntry: TimeEntryRef = { id: 'time1', taskId: '86c1x2a', taskName: 'Migrate billing webhooks to v2', startedAt: 1000, durationMs: 60_000, description: null }
   fail: Partial<Record<keyof TaskTracker, Error>> = {}
 
   private record(method: keyof TaskTracker, args: unknown[]): void {
@@ -89,6 +93,25 @@ export class FakeTracker implements TaskTracker {
   async createSubtask(listId: string, parentId: string, name: string) {
     this.record('createSubtask', [listId, parentId, name])
     return this.nextSubtaskId
+  }
+  async createTask(listId: string, input: TaskCreateInput) {
+    this.record('createTask', [listId, input])
+    const assignees = (input.assignees ?? []).map(
+      (id) => this.members.find((member) => member.id === id) ?? { id, name: id, initials: id.slice(0, 2).toUpperCase() }
+    )
+    return { ...this.detail, id: this.nextCreatedTaskId, list: { ...this.detail.list, id: listId }, name: input.name, assignees }
+  }
+  async getRunningTimeEntry(teamId: string) { this.record('getRunningTimeEntry', [teamId]); return this.runningTimeEntry }
+  async startTimeEntry(teamId: string, taskId: string) {
+    this.record('startTimeEntry', [teamId, taskId])
+    const entry = { ...this.startedTimeEntry, taskId, taskName: this.detail.name }
+    this.runningTimeEntry = entry
+    return entry
+  }
+  async stopTimeEntry(teamId: string) {
+    this.record('stopTimeEntry', [teamId])
+    this.runningTimeEntry = null
+    return this.stoppedTimeEntry
   }
   async addComment(taskId: string, comment: CommentInput) { this.record('addComment', [taskId, comment]) }
   async replyComment(commentId: string, comment: CommentInput) { this.record('replyComment', [commentId, comment]) }

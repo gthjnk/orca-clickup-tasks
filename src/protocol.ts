@@ -10,14 +10,19 @@ import type {
   CommentInput,
   CommentPage,
   ListTasksPage,
+  OrcaIntegrationSettings,
+  OrcaStartResult,
+  OrcaWorkspaceLinkState,
   Person,
   SpaceChildren,
   SpaceRef,
   StatusOption,
   TaskComment,
   TaskDetail,
+  TaskCreateInput,
   TaskListResult,
   TaskPatch,
+  TimeEntryRef,
   UpdateTaskRequest
 } from './shared/model'
 
@@ -42,6 +47,32 @@ declare module 'orca' {
     'tasks.statuses': { input: { listId: string }; output: Result<StatusOption[]> }
     /** Changes status and/or posts a comment. Refreshes that task in the cache. */
     'tasks.update': { input: UpdateTaskRequest; output: Result<{ ok: true }> }
+
+    /** Creates a top-level task in a List and answers its fresh detail. */
+    'tasks.create': { input: { listId: string; task: TaskCreateInput }; output: Result<TaskDetail> }
+
+    /** The authenticated user's running ClickUp timer, or null. Read on detail load, never polled. */
+    'time.current': { output: Result<TimeEntryRef | null> }
+    /** Starts the timer on a task after the worker re-checks that none is running. */
+    'time.start': { input: { taskId: string }; output: Result<TimeEntryRef> }
+    /** Stops the authenticated user's running timer and answers the completed entry. */
+    'time.stop': { output: Result<TimeEntryRef> }
+
+    /** Orca Git projects and the saved task-execution defaults. */
+    'orca.settings': { output: Result<OrcaIntegrationSettings> }
+    /** Saves the default Git project and optional agent command for Start in Orca. */
+    'orca.saveSettings': {
+      input: { projectId: string | null; projectHostId: string | null; agent: string }
+      output: Result<OrcaIntegrationSettings>
+    }
+    /** Stored task ↔ workspace links enriched with live Orca state. */
+    'orca.links': { input: { taskIds: string[]; includeAgents?: boolean }; output: Result<Record<string, OrcaWorkspaceLinkState[]>> }
+    /** Creates and links an Orca workspace for a task, with the configured agent started in the same host operation when set. */
+    'orca.start': { input: { taskId: string; projectId?: string; projectHostId?: string | null }; output: Result<OrcaStartResult> }
+    /** Opens a workspace previously linked by this plugin. */
+    'orca.open': { input: { workspaceId: string }; output: Result<{ ok: true }> }
+    /** Removes this plugin's link to a workspace without deleting or changing the workspace. */
+    'orca.unlink': { input: { workspaceId: string }; output: Result<{ ok: true }> }
 
     /**
      * Writes the given fields to the task, then answers its fresh TaskDetail (`answerTaskId`
@@ -100,5 +131,8 @@ declare module 'orca' {
     'tasks.changed': { fetchedAt: number }
     /** The token or Workspace changed in another panel run. */
     'auth.changed': AuthState
+
+    /** A linked Orca workspace or one of its agents changed; the panel refreshes that task's links. */
+    'orca.changed': { taskId: string }
   }
 }

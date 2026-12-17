@@ -5,13 +5,14 @@ import type {
   ChecklistAction,
   CommentInput,
   Person,
+  TaskCreateInput,
   TaskDetail,
   TaskPatch
 } from '../../shared/model'
 import type { Clock, PanelPoster } from '../ports'
 import type { CacheStore } from '../stores/cache-store'
 import type { AuthService } from './auth-service'
-import type { TaskService } from './task-service'
+import { toSummary, type TaskService } from './task-service'
 
 export interface EditServiceDeps {
   auth: AuthService
@@ -83,6 +84,15 @@ export class EditService {
     if (!parent.list.id) throw new PluginError('invalid_input', 'This task has no List to hold a subtask.')
     await tracker.createSubtask(parent.list.id, taskId, name)
     return this.refreshed(taskId)
+  }
+
+  /** Creates a top-level task in a Browse List. Assigned-to-me creations enter the cached My Tasks list. */
+  async createTask(listId: string, input: TaskCreateInput): Promise<TaskDetail> {
+    const { tracker, userId } = await this.deps.auth.session()
+    const created = await tracker.createTask(listId, input)
+    if (created.assignees.some((person) => person.id === userId)) await this.deps.cache.upsertTask(toSummary(created))
+    this.deps.post('tasks.changed', { fetchedAt: this.deps.clock() })
+    return created
   }
 
   /** Members of the selected Workspace, cached for the picker window. */

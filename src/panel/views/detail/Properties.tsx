@@ -1,5 +1,5 @@
 // Properties: every editable row (status, priority, people, dates, estimate, tags, parent).
-import { Badge, Box, Button, IconButton, Input, Link, List, ListItem, Row, Select, Skeleton, Stack, Text, read } from 'orca'
+import { Badge, Box, Button, IconButton, Input, Link, List, ListItem, RelativeTime, Row, Select, Skeleton, Stack, Text, read } from 'orca'
 import * as edit from '../../edit'
 import * as s from '../../state'
 import * as api from '../../api'
@@ -241,6 +241,70 @@ function DateRow({ task, field, label }: { task: TaskDetail; field: 'dueDate' | 
   )
 }
 
+function TimeTrackingRow({ task }: { task: TaskDetail }) {
+  const state = read(s.time)
+  const current = state?.taskId === task.id ? state : null
+  const entry = current?.entry ?? null
+  const runningHere = entry?.taskId === task.id
+  const runningElsewhere = entry !== null && entry.taskId !== task.id
+  const tracked = formatDuration(task.timeSpentMs) ?? 'None'
+
+  if (current?.loading && !entry) {
+    return (
+      <PropRow label="Time tracked">
+        <Text size="sm" muted>
+          Loading timer…
+        </Text>
+      </PropRow>
+    )
+  }
+
+  return (
+    <>
+      <PropRow label="Time tracked">
+        <Text size="sm">{tracked}</Text>
+        {runningHere ? <Badge tone="accent">Running</Badge> : runningElsewhere ? <Badge tone="warning">Elsewhere</Badge> : null}
+        {runningHere ? (
+          <Button size="sm" variant="outline" disabled={current?.action !== null} onPress={() => void api.stopTimer()}>
+            {current?.action === 'stop' ? 'Stopping…' : 'Stop timer'}
+          </Button>
+        ) : runningElsewhere ? (
+          <Button size="sm" variant="outline" disabled={current?.action !== null} onPress={() => void api.stopTimer()}>
+            {current?.action === 'stop' ? 'Stopping…' : 'Stop other timer'}
+          </Button>
+        ) : (
+          <Button size="sm" variant="ghost" icon="zap" disabled={current?.action !== null} onPress={() => void api.startTimer(task.id)}>
+            {current?.action === 'start' ? 'Starting…' : 'Start timer'}
+          </Button>
+        )}
+      </PropRow>
+      {entry ? (
+        <Row gap="xs" align="center">
+          <Text size="xs" muted>
+            {runningHere ? 'Running for' : `Timer running on ${entry.taskName ?? 'another task'} for`}
+          </Text>
+          <RelativeTime at={entry.startedAt} format="duration" muted />
+        </Row>
+      ) : null}
+      {runningElsewhere ? (
+        <Text size="xs" tone="warning">
+          ClickUp allows one running timer. Stop the other timer first; then start this task deliberately.
+        </Text>
+      ) : null}
+      {current?.error ? (
+        <Row gap="xs" align="center" wrap>
+          <Text size="xs" tone="danger">
+            {api.messageFor(current.error)}
+          </Text>
+          <Button size="sm" variant="ghost" onPress={() => void api.loadTimer(task.id)}>
+            Retry
+          </Button>
+        </Row>
+      ) : null}
+    </>
+  )
+}
+
 function EstimateRow({ task }: { task: TaskDetail }) {
   const e = read(s.editing)
   const locked = edit.isLocked(task.id, 'timeEstimate')
@@ -454,13 +518,9 @@ export function Properties({ task, detail }: { task: TaskDetail; detail: s.Detai
         <DateRow task={task} field="dueDate" label="Due" />
         <DateRow task={task} field="startDate" label="Start" />
         <EstimateRow task={task} />
+        <TimeTrackingRow task={task} />
         <TagsRow task={task} />
         <ParentRow task={task} />
-        {task.timeSpentMs !== null ? (
-          <PropRow label="Time tracked">
-            <Text size="sm">{formatDuration(task.timeSpentMs) ?? 'None'}</Text>
-          </PropRow>
-        ) : null}
         <PropRow label="Location">
           <Text size="sm">{task.location}</Text>
         </PropRow>
