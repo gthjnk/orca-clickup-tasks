@@ -10,10 +10,12 @@ import { SectionTitle } from './shared'
 
 function PropRow({ label, children }: { label: string; children?: unknown }) {
   return (
-    <Row justify="between" align="center" gap="sm">
-      <Text size="sm" muted>
-        {label}
-      </Text>
+    <Row justify="between" align="center" gap="sm" wrap>
+      <Box shrink={false}>
+        <Text size="sm" muted>
+          {label}
+        </Text>
+      </Box>
       <Row gap="xs" align="center" wrap justify="end">
         {children as never}
       </Row>

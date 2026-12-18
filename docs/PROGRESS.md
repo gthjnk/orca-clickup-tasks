@@ -1,6 +1,6 @@
 # Implementation progress
 
-_Last updated: 2026-12-18 06:19 +07 · branch `feat/orca-workflows-time-tracking` · target `v0.2.0`_
+_Last updated: 2026-12-18 09:39 +07 · branch `feat/orca-workflows-time-tracking` · target `v0.2.0`_
 
 ## Current state
 
@@ -86,7 +86,7 @@ documentation, and refreshed catalog metadata and cover art.
 - No terminal or notification capabilities were added. Notifications/automations remain deliberate
   non-goals for v0.2.
 
-## Verification log — final non-visual pass, 2026-12-18 06:16–06:18 +07
+## Verification log — final pass, 2026-12-18 09:34–09:39 +07
 
 | Check | Result |
 |---|---|
@@ -95,24 +95,24 @@ documentation, and refreshed catalog metadata and cover art.
 | `ORCA_BACKGROUND_LAUNCH=1 orca plugin check . --json` | **pass**: valid manifest, 29/29 rendered scenarios, 0 errors, 0 issues, 0 warnings |
 | `ORCA_BACKGROUND_LAUNCH=1 orca plugin validate . --json` | **pass**: valid manifest, 0 errors |
 | `assets/cover.png` rendered from `.orca/art/cover.html` at 1600×1000 | visually inspected; updated to show time tracking and the Orca workspace/agent handoff |
+| `orca plugin shot --scenario ...` at 420 px | **pass after two visual fixes**: 11 dark scenario PNGs plus one light-theme PNG settled with no panel errors |
 
 Notes:
 
 - The TypeScript check used the compiler API directly rather than the raw `tsc` executable because
   the shared Orca machine rules forbid raw `tsc` there. It is equivalent for this standalone plugin
   (`noEmit`, strict project config, TypeScript 5.9.3).
-- `plugin check` validates real rendered component trees for every scenario, but scenario PNG visual
-  review with `orca plugin shot --scenario ...` requires Orca's desktop window to be hidden or
-  minimized. The window was visible when attempted, so that final visual pass remains pending rather
-  than being falsely claimed.
+- Scenario PNG review covered `detailOrcaProjectChoice`, `detailOrcaLinked`, `detailTimerRunning`,
+  `detailTimerOther`, `browseList`, `settingsTab`, `detailOrcaRemoved`, `detailOrcaUnknown`,
+  `detailOrcaSetup`, `tasksOrcaLinked`, and a light-theme `detailOrcaLinked`. The first pass exposed
+  two narrow-sidebar issues: the `Assignees` label wrapped one character onto its own line, and a
+  removed workspace offered only an unexplained ×. Both were fixed; the final images are in the
+  machine-local, gitignored `.orca/shots/v0.2.0/` folder.
 
-## Remaining release closure steps
+## Release closure status
 
-1. Capture and inspect representative scenario PNGs once Orca's window can be hidden/minimized:
-   at minimum `detailOrcaProjectChoice`, `detailTimerRunning`, `browseList`, `settingsTab`, and
-   `detailOrcaRemoved`/`detailOrcaUnknown`.
-2. Commit the implementation on `feat/orca-workflows-time-tracking` after final review.
-3. Do not tag or publish until the user explicitly asks for release/push.
+Implementation, validation and visual review are complete. Do not tag, push or publish until the
+user explicitly asks for release/push.
 
 ## Product limitations intentionally kept in v0.2
 
@@ -126,5 +126,5 @@ Notes:
 ## Notes for context compaction
 
 Read `docs/SPEC.md` first, then this file. Inspect `git status` and recent commits before continuing.
-At the time this file was updated, implementation was uncommitted but all non-visual validation was
-green as recorded above.
+The main implementation is committed as `dcc270c`; this file also records the final visual-polish
+follow-up. All validation and visual evidence above is green.

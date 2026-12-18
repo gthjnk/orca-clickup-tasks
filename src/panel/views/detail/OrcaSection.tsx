@@ -76,15 +76,15 @@ function LinkCard({ taskId, link }: { taskId: string; link: OrcaWorkspaceLinkSta
         </Box>
         <Row gap="xs" align="center">
           {link.exists === false ? (
-            <IconButton
-              icon="close"
-              label="Dismiss removed workspace"
-              tooltip="Dismiss"
+            <Button
               size="sm"
               variant="ghost"
+              icon="close"
               disabled={unlinking !== null}
               onPress={() => void api.unlinkOrcaWorkspace(taskId, link.workspaceId)}
-            />
+            >
+              Dismiss
+            </Button>
           ) : null}
           {link.exists !== false ? (
             <Button
