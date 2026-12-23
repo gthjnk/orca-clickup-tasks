@@ -199,7 +199,7 @@ export function startCustomFieldEdit(field: CustomFieldState): void {
   const initial =
     field.value === null
       ? ''
-      : typeof field.value === 'object' && 'at' in field.value
+      : typeof field.value === 'object' && field.value !== null && !Array.isArray(field.value) && 'at' in field.value
         ? new Date(field.value.at).toISOString().slice(0, 10)
         : Array.isArray(field.value)
           ? field.value.join(', ')
@@ -663,7 +663,7 @@ export async function runWorkspaceLifecycleAction(taskId: string, action: Worksp
             ...x,
             data: normalized ?? (action === 'forget' && x.data ? { ...x.data, linked: false, workspaceId: null, workspaceName: null } : x.data),
             inFlightAction: null,
-            notice: { tone: 'success', text: res.message ?? `Action "${action}" finished.` }
+            notice: { tone: 'success' as const, text: res.message ?? `Action "${action}" finished.` }
           }
         : x
     )
@@ -674,7 +674,7 @@ export async function runWorkspaceLifecycleAction(taskId: string, action: Worksp
         ? {
             ...x,
             inFlightAction: null,
-            notice: { tone: 'danger', text: api.messageFor(error) }
+            notice: { tone: 'danger' as const, text: api.messageFor(error) }
           }
         : x
     )

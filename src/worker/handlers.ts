@@ -143,10 +143,10 @@ function memberDelta(value: unknown, field: string): { add: string[]; remove: st
   return { add: idList(v.add, `${field}.add`), remove: idList(v.remove, `${field}.remove`) }
 }
 
-function customFieldValues(value: unknown): Record<string, string | number | boolean | null | string[]> | undefined {
+function customFieldValues(value: unknown): Record<string, string | number | boolean | null | string[] | DateValue> | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new PluginError('invalid_input', 'customFields must be an object.')
-  const out: Record<string, string | number | boolean | null | string[]> = {}
+  const out: Record<string, string | number | boolean | null | string[] | DateValue> = {}
   for (const [id, raw] of Object.entries(value as Record<string, unknown>)) {
     if (!id.trim()) throw new PluginError('invalid_input', 'Custom field id is required.')
     if (raw === null || typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean') out[id] = raw
@@ -424,7 +424,13 @@ function parseBulkAction(value: unknown): { kind: string; value?: unknown; mode?
   if ((v.kind === 'assignee' || v.kind === 'watcher') && (v.mode !== 'add' && v.mode !== 'remove' || typeof v.userId !== 'string' || v.userId.trim() === '')) throw new PluginError('invalid_input', 'Bulk member action is malformed.')
   if (v.kind === 'tag' && (v.mode !== 'add' && v.mode !== 'remove' || typeof v.name !== 'string' || v.name.trim() === '')) throw new PluginError('invalid_input', 'Bulk tag action is malformed.')
   if (v.kind === 'dueDate') v.value = optionalDate(v.value, 'Due date') ?? null
-  return v
+  return {
+    kind: v.kind,
+    ...(v.value === undefined ? {} : { value: v.value }),
+    ...(v.mode === undefined ? {} : { mode: v.mode }),
+    ...(v.userId === undefined ? {} : { userId: v.userId }),
+    ...(v.name === undefined ? {} : { name: v.name })
+  }
 }
 
 export function registerHandlers(orca: OrcaWorkerApi, s: Services): void {
