@@ -273,6 +273,29 @@ describe('createClickUpTracker', () => {
     })
   })
 
+  test('updateTask preflights every custom field before any mutation', async () => {
+    const { tracker, calls } = setup([{ status: 200, body: {} }])
+    await assert.rejects(
+      tracker.updateTask('t1', {
+        name: 'must not be written',
+        customFields: { first: 'ok', ' ': 'invalid field id' }
+      }),
+      (error: unknown) => error instanceof PluginError && error.code === 'invalid_input'
+    )
+    assert.equal(calls.length, 0)
+  })
+
+  test('updateTask rejects an unserializable custom field before the task PUT', async () => {
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    const { tracker, calls } = setup([{ status: 200, body: {} }])
+    await assert.rejects(
+      tracker.updateTask('t1', { name: 'must not be written', customFields: { first: circular as never } }),
+      (error: unknown) => error instanceof PluginError && error.code === 'invalid_input'
+    )
+    assert.equal(calls.length, 0)
+  })
+
   test('tags add and remove hit /task/{id}/tag/{name}', async () => {
     const { tracker, calls } = setup([{ status: 200, body: {} }])
     await tracker.addTag('t1', 'billing v2')

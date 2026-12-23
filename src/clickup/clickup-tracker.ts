@@ -173,10 +173,15 @@ export function createClickUpTracker(http: ClickUpHttp): TaskTracker {
     },
 
     async updateTask(taskId, patch) {
+      // ClickUp exposes no transactional or batch endpoint for custom fields. Preflight every
+      // path and value before the first write so malformed input cannot partially mutate a task.
+      // A server/network failure after writes begin can still leave earlier fields applied.
+      const encodedTaskId = requireId(taskId, 'taskId')
+      const customFieldUpdates = preflightCustomFieldUpdates(patch.customFields)
       const body = patchBody(patch)
-      if (Object.keys(body).length > 0) await http.request('PUT', `/task/${requireId(taskId, 'taskId')}`, { body })
-      for (const [fieldId, value] of Object.entries(patch.customFields ?? {})) {
-        await http.request('POST', `/task/${requireId(taskId, 'taskId')}/field/${requireId(fieldId, 'fieldId')}`, { body: { value: customFieldWireValue(value) } })
+      if (Object.keys(body).length > 0) await http.request('PUT', `/task/${encodedTaskId}`, { body })
+      for (const [fieldPath, wireValue] of customFieldUpdates) {
+        await http.request('POST', `/task/${encodedTaskId}/field/${fieldPath}`, { body: { value: wireValue } })
       }
     },
 
@@ -391,6 +396,31 @@ function customFieldWireValue(value: unknown): unknown {
     if (typeof date.at === 'number' && typeof date.hasTime === 'boolean') return date.at
   }
   return value
+}
+
+/**
+ * Validates all custom-field writes before updateTask sends its first request.
+ * ClickUp has no transaction for the per-field POST endpoint, so this is the strongest
+ * atomicity available for local validation failures.
+ */
+function preflightCustomFieldUpdates(customFields: TaskPatch['customFields']): [string, unknown][] {
+  if (!customFields) return []
+  const updates: [string, unknown][] = []
+  for (const [fieldId, value] of Object.entries(customFields)) {
+    const fieldPath = requireId(fieldId, 'fieldId')
+    const wireValue = customFieldWireValue(value)
+    try {
+      const encoded = JSON.stringify({ value: wireValue })
+      if (encoded === undefined) throw new Error('undefined value')
+    } catch {
+      throw new PluginError('invalid_input', `Invalid value for custom field "${fieldId}".`)
+    }
+    if (typeof wireValue === 'number' && !Number.isFinite(wireValue)) {
+      throw new PluginError('invalid_input', `Invalid value for custom field "${fieldId}".`)
+    }
+    updates.push([fieldPath, wireValue])
+  }
+  return updates
 }
 
 /** POSTs a comment or reply; answers the new comment's id, or null when ClickUp hid it. */
