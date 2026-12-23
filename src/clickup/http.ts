@@ -18,6 +18,8 @@ export interface ClickUpHttpOptions {
   /** Default 20 000 ms per request. */
   timeoutMs?: number
   clock?: Clock
+  /** Maximum retries for safe GET requests. Default 2. */
+  maxRetries?: number
 }
 
 export interface ClickUpHttp {
@@ -43,6 +45,13 @@ const DEFAULT_BASE_URL = 'https://api.clickup.com/api/v2'
 const DEFAULT_TIMEOUT_MS = 20_000
 const MIN_RETRY_MS = 1000
 
+
+function responseRetryAfter(reset: string | null, retryAfter: string | null, now: number): number | null {
+  if (retryAfter && /^\d+(?:\.\d+)?$/.test(retryAfter.trim())) return Math.max(0, Number(retryAfter) * 1000)
+  const seconds = Number(reset)
+  return reset && Number.isFinite(seconds) ? Math.max(0, seconds * 1000 - now) : null
+}
+
 function buildQuery(query: NonNullable<Parameters<ClickUpHttp['request']>[2]>['query']): string {
   if (!query) return ''
   const parts: string[] = []
@@ -61,11 +70,14 @@ export function createClickUpHttp(options: ClickUpHttpOptions): ClickUpHttp {
   const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '')
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const clock: Clock = options.clock ?? Date.now
+  const maxRetries = Math.max(0, Math.min(3, options.maxRetries ?? 2))
+  const wait = async (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
   async function request<T>(
     method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
-    opts?: Parameters<ClickUpHttp['request']>[2]
+    opts?: Parameters<ClickUpHttp['request']>[2],
+    attempt = 0
   ): Promise<T> {
     const url = `${baseUrl}${path}${buildQuery(opts?.query)}`
     const headers: Record<string, string> = { Authorization: options.token }
@@ -88,13 +100,19 @@ export function createClickUpHttp(options: ClickUpHttpOptions): ClickUpHttp {
 
     let status: number
     let text: string
-    let resetHeader: string | null
+    let resetHeader: string | null = null
+    let retryAfterHeader: string | null = null
     try {
       const response = await options.fetch(url, init)
       status = response.status
       resetHeader = response.headers.get('X-RateLimit-Reset')
+      retryAfterHeader = response.headers.get('Retry-After')
       text = await response.text()
     } catch (error) {
+      if (method === 'GET' && attempt < maxRetries) {
+        await wait(Math.min(4000, 100 * 2 ** attempt + Math.floor(Math.random() * 100)))
+        return request<T>(method, path, opts, attempt + 1)
+      }
       const reason = timedOut
         ? `ClickUp did not answer within ${timeoutMs} ms`
         : `Could not reach ClickUp: ${error instanceof Error ? error.message : String(error)}`
@@ -112,6 +130,11 @@ export function createClickUpHttp(options: ClickUpHttpOptions): ClickUpHttp {
       }
     }
 
+    if (method === 'GET' && (status === 429 || status >= 500) && attempt < maxRetries) {
+      const retryAfter = responseRetryAfter(resetHeader, retryAfterHeader, clock())
+      await wait(Math.min(4000, retryAfter ?? (100 * 2 ** attempt + Math.floor(Math.random() * 100))))
+      return request<T>(method, path, opts, attempt + 1)
+    }
     const body = parseErrorBody(text)
     const ecode = body.ecode ?? ''
     const detail = body.err ?? `HTTP ${status}`

@@ -3,7 +3,7 @@
 import { plugin, read, set, shell, update, type PluginRequests } from 'orca'
 import { errorCodeOf, fromErrorShape, type ErrorCode, messageOf, PluginError, toErrorShape } from '../shared/errors'
 import type { Result } from '../shared/errors'
-import type { TaskDetail, TaskSummary } from '../shared/model'
+import type { TaskDetail, TaskSearchResult, TaskSummary } from '../shared/model'
 import { EMPTY_FILTER, normalizeFilter, normalizePresets, type TaskFilter, type TaskPreset } from '../shared/task-filter'
 import * as s from './state'
 
@@ -129,6 +129,14 @@ export async function selectTeam(teamId: string): Promise<void> {
 }
 
 // ── Tasks ──────────────────────────────────────────────────────────────────
+// Search generations ensure a slower response for an older query cannot replace newer results.
+let searchGeneration = 0
+export async function searchTasks(query: string, page = 0): Promise<TaskSearchResult | undefined> {
+  const generation = ++searchGeneration
+  const result = await call('tasks.search', { query, page })
+  return generation === searchGeneration ? result : undefined
+}
+
 
 /** Cached list first; refreshes once when it is stale. */
 export async function loadTasks(refresh: boolean): Promise<void> {

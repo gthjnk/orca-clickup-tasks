@@ -356,7 +356,8 @@ export function registerHandlers(orca: OrcaWorkerApi, s: Services): void {
     r('auth.selectTeam', () => s.auth.selectTeam(requireString(input?.teamId, 'teamId')))
   )
 
-  handle('tasks.list', (input) => r('tasks.list', () => s.tasks.list(input?.refresh === true)))
+  handle('tasks.list', (input) => r('tasks.list', () => s.tasks.list(input?.refresh === true, typeof input?.page === 'number' ? input.page : 0, input?.append === true)))
+  handle('tasks.search', (input) => r('tasks.search', () => s.tasks.search(requireString(input?.query, 'query'), typeof input?.page === 'number' ? input.page : 0)))
   handle('tasks.get', (input) => r('tasks.get', () => s.tasks.get(requireString(input?.taskId, 'taskId'))))
   handle('tasks.comments', (input) =>
     r('tasks.comments', () => s.tasks.comments(requireString(input?.taskId, 'taskId'), optionalCursor(input?.before)))

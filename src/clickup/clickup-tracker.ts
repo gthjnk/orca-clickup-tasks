@@ -42,6 +42,22 @@ export function createClickUpTracker(http: ClickUpHttp): TaskTracker {
       return parseTeams(await http.request<unknown>('GET', '/team'))
     },
 
+    async listMyTasksPage(teamId, userId, page) {
+      const json = await http.request<unknown>('GET', `/team/${requireId(teamId, 'teamId')}/task`, {
+        query: { assignees: [userId], include_closed: false, subtasks: true, page }
+      })
+      const result = parseTaskPage(json)
+      return { tasks: result.tasks.map(mapTaskSummary), lastPage: result.lastPage === true || result.rawCount < PAGE_SIZE }
+    },
+
+    async searchTasks(teamId, query, page) {
+      const json = await http.request<unknown>('GET', `/team/${requireId(teamId, 'teamId')}/task`, {
+        query: { search: query, include_closed: true, subtasks: true, page }
+      })
+      const result = parseTaskPage(json)
+      return { tasks: result.tasks.map(mapTaskSummary), lastPage: result.lastPage === true || result.rawCount < PAGE_SIZE }
+    },
+
     async listMyTasks(teamId, userId, options) {
       const team = requireId(teamId, 'teamId')
       const maxPages = options?.maxPages ?? DEFAULT_MAX_PAGES

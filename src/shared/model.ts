@@ -239,10 +239,23 @@ export interface AuthState {
 
 export interface TaskListResult {
   tasks: TaskSummary[]
+  /** Pagination status for My Tasks. */
+  truncated?: boolean
+  loadedPages?: number
+  loadedTaskCount?: number
+  nextPage?: number | null
   /** Epoch ms of the ClickUp fetch these tasks came from. */
   fetchedAt: number
   /** True when the cache is older than the refresh window; the panel may ask for a refresh. */
   stale: boolean
+}
+
+export interface TaskSearchResult {
+  query: string
+  page: number
+  tasks: TaskSummary[]
+  lastPage: boolean
+  truncated: boolean
 }
 
 export interface UpdateTaskRequest {

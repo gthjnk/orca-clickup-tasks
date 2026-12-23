@@ -23,6 +23,7 @@ import type {
   TaskListResult,
   TaskPatch,
   TimeEntryRef,
+  TaskSearchResult,
   UpdateTaskRequest
 } from './shared/model'
 
@@ -40,7 +41,9 @@ declare module 'orca' {
     'auth.selectTeam': { input: { teamId: string }; output: Result<AuthState> }
 
     /** My open tasks from cache; `refresh` fetches from ClickUp first. */
-    'tasks.list': { input: { refresh?: boolean }; output: Result<TaskListResult> }
+    'tasks.list': { input: { refresh?: boolean; page?: number; append?: boolean }; output: Result<TaskListResult> }
+    /** Remote full-text search in the selected Workspace. */
+    'tasks.search': { input: { query: string; page?: number }; output: Result<TaskSearchResult> }
     /** One task in full, always fetched from ClickUp. */
     'tasks.get': { input: { taskId: string }; output: Result<TaskDetail> }
     /** The statuses of a List (cached per List). */

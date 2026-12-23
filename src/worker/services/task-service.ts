@@ -42,6 +42,7 @@ export class TaskService {
   /** Shared in-flight reads by key, so a double expand or double open costs one ClickUp call. */
   private readonly pending = new Map<string, Promise<unknown>>()
   /** Recently fetched details, so a caller passing `reuse` gets what tasks.get just fetched. */
+  private readonly myTaskPages = new Map<string, { tasks: TaskSummary[]; nextPage: number | null; truncated: boolean; loadedPages: number }>()
   private readonly recent = new Map<string, { at: number; task: TaskDetail }>()
 
   constructor(private readonly deps: TaskServiceDeps) {
@@ -60,17 +61,15 @@ export class TaskService {
   }
 
   /** Cached list; fetches when asked or when nothing is cached. Concurrent refreshes share one fetch. */
-  async list(refresh: boolean): Promise<TaskListResult> {
+  async list(refresh: boolean, page = 0, append = false): Promise<TaskListResult> {
     const { teamId } = await this.deps.auth.session()
+    if (page > 0 || append) return this.loadMore(teamId, page, refresh)
     if (!refresh) {
       const cached = await this.deps.cache.readTasks(teamId)
-      if (cached) {
-        return { ...cached, stale: this.deps.clock() - cached.fetchedAt > this.staleAfterMs }
-      }
+      if (cached) return { ...cached, stale: this.deps.clock() - cached.fetchedAt > this.staleAfterMs, truncated: false, loadedPages: 1, loadedTaskCount: cached.tasks.length, nextPage: null }
     }
-    this.inFlight ??= this.fetchList().finally(() => {
-      this.inFlight = null
-    })
+    if (refresh) this.myTaskPages.delete(teamId)
+    this.inFlight ??= this.fetchList().finally(() => { this.inFlight = null })
     return this.inFlight
   }
 
@@ -178,13 +177,47 @@ export class TaskService {
     }
   }
 
+  private async loadMore(teamId: string, page: number, refresh: boolean): Promise<TaskListResult> {
+    const tracker = await this.deps.auth.tracker()
+    const current = this.myTaskPages.get(teamId)
+    if (refresh || !current) {
+      await this.fetchList()
+      return this.loadMore(teamId, page, false)
+    }
+    if (current.nextPage === null || page < current.loadedPages) return { tasks: current.tasks, fetchedAt: this.deps.clock(), stale: false, truncated: current.truncated, loadedPages: current.loadedPages, loadedTaskCount: current.tasks.length, nextPage: current.nextPage }
+    const key = `mytasks:${teamId}:${page}`
+    const result = await this.shared(key, async () => {
+      if (!tracker.listMyTasksPage) return { tasks: [], lastPage: true }
+      return tracker.listMyTasksPage(teamId, (await this.deps.auth.session()).userId, page)
+    })
+    // Another caller may have appended this shared page while we awaited it.
+    if (page < current.loadedPages) return { tasks: current.tasks, fetchedAt: this.deps.clock(), stale: false, truncated: current.truncated, loadedPages: current.loadedPages, loadedTaskCount: current.tasks.length, nextPage: current.nextPage }
+    current.tasks = [...current.tasks, ...result.tasks]
+    current.loadedPages = page + 1
+    current.nextPage = result.lastPage ? null : page + 1
+    current.truncated = !result.lastPage
+    const fetchedAt = this.deps.clock()
+    await this.deps.cache.writeTasks(teamId, fetchedAt, current.tasks)
+    return { tasks: current.tasks, fetchedAt, stale: false, truncated: current.truncated, loadedPages: current.loadedPages, loadedTaskCount: current.tasks.length, nextPage: current.nextPage }
+  }
+
+  async search(query: string, page = 0): Promise<import('../../shared/model').TaskSearchResult> {
+    const normalized = query.trim()
+    if (normalized.length < 2) throw new PluginError('invalid_input', 'Search query must be at least 2 characters.')
+    const { tracker, teamId } = await this.deps.auth.session()
+    if (!tracker.searchTasks) throw new PluginError('clickup_unavailable', 'Remote search is unavailable.')
+    const result = await this.shared(`search:${teamId}:${normalized}:${page}`, () => tracker.searchTasks!(teamId, normalized, page))
+    return { query: normalized, page, tasks: result.tasks, lastPage: result.lastPage, truncated: !result.lastPage }
+  }
+
   private async fetchList(): Promise<TaskListResult> {
     const { tracker, teamId, userId } = await this.deps.auth.session()
     const tasks = await tracker.listMyTasks(teamId, userId)
     const fetchedAt = this.deps.clock()
     await this.deps.cache.writeTasks(teamId, fetchedAt, tasks)
     this.deps.post('tasks.changed', { fetchedAt })
-    return { tasks, fetchedAt, stale: false }
+    this.myTaskPages.set(teamId, { tasks, nextPage: tasks.length >= 500 ? 5 : null, truncated: tasks.length >= 500, loadedPages: Math.max(1, Math.ceil(tasks.length / 100)) })
+    return { tasks, fetchedAt, stale: false, truncated: tasks.length >= 500, loadedPages: Math.max(1, Math.ceil(tasks.length / 100)), loadedTaskCount: tasks.length, nextPage: tasks.length >= 500 ? 5 : null }
   }
 }
 
