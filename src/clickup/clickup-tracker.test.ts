@@ -457,4 +457,19 @@ describe('createClickUpTracker task creation and time tracking', () => {
     const empty = setup([{ status: 200, body: { data: null } }])
     await assert.rejects(empty.tracker.stopTimeEntry('9001234'), (e: unknown) => e instanceof PluginError && e.code === 'not_found')
   })
+
+  test('listTimeEntries scopes the live request to the authenticated assignee', async () => {
+    const { tracker, calls } = setup([{ status: 200, body: { data: [], last_page: true } }])
+    const result = await tracker.listTimeEntries('9001234', '86c1x2a', {
+      userId: '183',
+      from: 1790000000000,
+      to: 1791000000000,
+      page: 0
+    })
+    assert.deepEqual(result, { entries: [], page: 0, lastPage: true })
+    assert.equal(
+      calls[0].url,
+      `${BASE}/team/9001234/time_entries?task_id=86c1x2a&assignee=183&start_date=1790000000000&end_date=1791000000000&page=0`
+    )
+  })
 })

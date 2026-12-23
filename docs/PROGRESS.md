@@ -90,7 +90,7 @@ documentation, and refreshed catalog metadata and cover art.
 
 | Check | Result |
 |---|---|
-| `ORCA_BACKGROUND_LAUNCH=1 orca plugin test .` | **pass**: 302/302 tests, 61 suites, 23 test files, 0 failures |
+| `ORCA_BACKGROUND_LAUNCH=1 orca plugin test .` | **pass**: 303/303 tests, 61 suites, 23 test files, 0 failures |
 | `npm_config_cache=/private/tmp/clickup-npm-cache npx -y -p typescript@5.9.3 tsc -p . --noEmit` | **pass**: 0 diagnostics; used a writable task-scoped npm cache because the default cache still returns `EPERM` |
 | `ORCA_BACKGROUND_LAUNCH=1 orca plugin check . --json` | **pass**: valid manifest, 32 rendered scenarios, 0 errors, 0 issues, 0 warnings |
 | `ORCA_BACKGROUND_LAUNCH=1 orca plugin validate . --json` | **pass**: valid manifest, 0 errors |
