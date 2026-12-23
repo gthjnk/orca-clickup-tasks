@@ -90,8 +90,8 @@ documentation, and refreshed catalog metadata and cover art.
 
 | Check | Result |
 |---|---|
-| `ORCA_BACKGROUND_LAUNCH=1 orca plugin test .` | **pass**: 300/300 tests, 61 suites, 23 test files, 0 failures |
-| `npx -y -p typescript@5.9.3 tsc -p . --noEmit` | **not run**: npm cache contains root-owned files and returned `EPERM`; Orca's plugin test suite passed |
+| `ORCA_BACKGROUND_LAUNCH=1 orca plugin test .` | **pass**: 302/302 tests, 61 suites, 23 test files, 0 failures |
+| `npm_config_cache=/private/tmp/clickup-npm-cache npx -y -p typescript@5.9.3 tsc -p . --noEmit` | **pass**: 0 diagnostics; used a writable task-scoped npm cache because the default cache still returns `EPERM` |
 | `ORCA_BACKGROUND_LAUNCH=1 orca plugin check . --json` | **pass**: valid manifest, 32 rendered scenarios, 0 errors, 0 issues, 0 warnings |
 | `ORCA_BACKGROUND_LAUNCH=1 orca plugin validate . --json` | **pass**: valid manifest, 0 errors |
 | `assets/cover.png` rendered from `.orca/art/cover.html` at 1600×1000 | visually inspected; updated to show time tracking and the Orca workspace/agent handoff |
@@ -101,6 +101,11 @@ Notes:
 
 - The repository has no `package.json` by design. Orca owns plugin execution and test discovery through
   `orca-plugin.json` and `orca plugin test`; TypeScript is an optional one-shot `npx` check.
+- Live dev verification through the connected `Gia Thịnh Workspace` succeeded for `auth.state` and
+  `time.entries` against the real ClickUp API. The authenticated user was `318605140` and the selected
+  team was `1100320000028713`. A real task query returned HTTP-backed `{ entries: [], page: 0, lastPage: true }`.
+  The worker passed that user id as the ClickUp `assignee` query parameter. The test Workspace had no
+  matching time entries, so returned rows could not be compared against a known entry owner.
 - Scenario PNG review covered `detailOrcaProjectChoice`, `detailOrcaLinked`, `detailTimerRunning`,
   `detailTimerOther`, `browseList`, `settingsTab`, `detailOrcaRemoved`, `detailOrcaUnknown`,
   `detailOrcaSetup`, `tasksOrcaLinked`, and a light-theme `detailOrcaLinked`. The first pass exposed
