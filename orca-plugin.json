@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "clickup-tasks",
   "name": "ClickUp Tasks",
-  "version": "0.1.5",
-  "description": "ClickUp in Orca's sidebar: see the tasks assigned to you, browse Spaces, Folders and Lists, and edit status, priority, due dates, assignees, checklists, subtasks and comments without leaving Orca.",
+  "version": "0.3.0",
+  "description": "ClickUp in Orca's sidebar: browse and edit tasks, create tasks, track time, and start linked Orca workspaces with coding agents.",
   "author": {
     "name": "Gia Thinh",
     "url": "https://github.com/gthjnk"
@@ -13,7 +13,7 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "ClickUp Tasks in Orca's sidebar: My tasks grouped by status beside a task's detail with its status menu, checklist, subtasks and comments."
+    "alt": "ClickUp Tasks in Orca's sidebar: My tasks grouped by status beside a task detail with time tracking and a linked Orca coding-agent workspace."
   },
   "license": "MIT",
   "engines": {
@@ -31,6 +31,14 @@
         "entry": "src/panel.tsx",
         "ui": "components"
       }
+    ],
+    "events": [
+      {
+        "on": "workspace.removed"
+      },
+      {
+        "on": "agent.status.changed"
+      }
     ]
   },
   "capabilities": [
@@ -39,6 +47,21 @@
     },
     {
       "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "workspace:create"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "agent:launch"
     }
   ]
 }

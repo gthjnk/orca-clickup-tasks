@@ -1,6 +1,6 @@
 import { assert, describe, test } from 'orca/testing'
 import { PluginError } from '../../shared/errors'
-import { parseChecklistAction, parseCommentInput, parseTaskPatch } from '../handlers'
+import { parseChecklistAction, parseCommentInput, parseOrcaSettingsInput, parseTaskCreateInput, parseTaskPatch } from '../handlers'
 import { CacheStore } from '../stores/cache-store'
 import { FakeTracker, manualClock, MemorySecrets, recordingPoster } from '../testing/fakes'
 import { MemoryKeyValueStore } from '../testing/memory-kv'
@@ -20,7 +20,7 @@ function world() {
   const auth = new AuthService({ secrets, kv, prefs, cache, post, trackerFor: () => tracker })
   const tasks = new TaskService({ auth, cache, post, clock: clock.now })
   const edit = new EditService({ auth, tasks, cache, post, clock: clock.now })
-  return { kv, secrets, tracker, posts, clock, auth, tasks, edit }
+  return { kv, secrets, tracker, posts, clock, auth, tasks, edit, cache }
 }
 
 async function rejects(work: Promise<unknown>, code: string) {
@@ -90,6 +90,34 @@ describe('EditService tags, checklist and subtasks', () => {
     w.tracker.detail = { ...w.tracker.detail, list: { id: 'L9', name: 'Backlog' } }
     await w.edit.createSubtask('t1', 'a child')
     assert.deepEqual(w.tracker.calls.find((c) => c.method === 'createSubtask')!.args, ['L9', 't1', 'a child'])
+  })
+})
+
+describe('EditService.createTask', () => {
+  test('rejects unknown create custom fields before mutation', async () => {
+    const w = world()
+    await w.auth.connect('pk')
+    await rejects(w.edit.createTask('L9', { name: 'bad', customFields: { unknown: 'x' } }), 'invalid_input')
+    assert.equal(w.tracker.count('createTask'), 0)
+  })
+
+  test('creates in the chosen List and inserts assigned-to-me tasks into the cached list', async () => {
+    const w = world()
+    await w.auth.connect('pk')
+    await w.cache.writeTasks('t1', 1, [])
+    const created = await w.edit.createTask('L9', { name: 'new top-level task', assignees: ['u1'] })
+    assert.equal(created.id, 'created1')
+    assert.deepEqual(w.tracker.calls.find((c) => c.method === 'createTask')?.args, ['L9', { name: 'new top-level task', assignees: ['u1'] }])
+    assert.equal((await w.cache.readTasks('t1'))?.tasks[0]?.id, 'created1')
+    assert.equal(w.posts.at(-1)?.event, 'tasks.changed')
+  })
+
+  test('unassigned creation does not enter My Tasks', async () => {
+    const w = world()
+    await w.auth.connect('pk')
+    await w.cache.writeTasks('t1', 1, [])
+    await w.edit.createTask('L9', { name: 'someone else' })
+    assert.equal((await w.cache.readTasks('t1'))?.tasks.length, 0)
   })
 })
 
@@ -211,6 +239,62 @@ describe('parseChecklistAction', () => {
       { kind: 'deleteItem', checklistId: 'c' }
     ]) {
       assert.throws(() => parseChecklistAction(bad), (e: unknown) => e instanceof PluginError && e.code === 'invalid_input')
+    }
+  })
+})
+
+describe('parseTaskCreateInput', () => {
+  test('accepts the composer fields and refuses unknown or malformed input', () => {
+    assert.deepEqual(parseTaskCreateInput({
+      name: 'new task',
+      markdownDescription: '## hi',
+      priority: 'normal',
+      dueDate: { at: 1, hasTime: false },
+      assignees: ['183']
+    }), {
+      name: 'new task',
+      markdownDescription: '## hi',
+      priority: 'normal',
+      dueDate: { at: 1, hasTime: false },
+      assignees: ['183']
+    })
+    for (const bad of [
+      {},
+      { name: ' ' },
+      { name: 'x', bogus: true },
+      { name: 'x', priority: 'urgent-ish' },
+      { name: 'x', dueDate: { at: 'soon', hasTime: false } },
+      { name: 'x', assignees: ['not-a-number'] },
+      { name: 'x', assignees: ['90071992547409929999'] },
+      { name: 'x', assignees: ['000123'] },
+      'x'
+    ]) {
+      assert.throws(() => parseTaskCreateInput(bad), (e: unknown) => e instanceof PluginError && e.code === 'invalid_input')
+    }
+  })
+})
+
+describe('parseOrcaSettingsInput', () => {
+  test('accepts nullable project ids and a short agent command only', () => {
+    assert.deepEqual(parseOrcaSettingsInput({ projectId: 'p1', projectHostId: 'local', agent: ' devin ' }), {
+      projectId: 'p1',
+      projectHostId: 'local',
+      agent: 'devin'
+    })
+    assert.deepEqual(parseOrcaSettingsInput({ projectId: 'p1', projectHostId: 'local', agent: '   ' }), {
+      projectId: 'p1',
+      projectHostId: 'local',
+      agent: ''
+    })
+    for (const bad of [
+      {},
+      { projectId: undefined, projectHostId: null, agent: '' },
+      { projectId: 'p1', projectHostId: 'local', agent: 'devin', extra: true },
+      { projectId: 'p1', projectHostId: 'local', agent: 'devin\nevil' },
+      { projectId: 'p1', projectHostId: 'local', agent: 'devin --flag' },
+      { projectId: 'p1', projectHostId: 'local', agent: 'x'.repeat(81) }
+    ]) {
+      assert.throws(() => parseOrcaSettingsInput(bad), (e: unknown) => e instanceof PluginError && e.code === 'invalid_input')
     }
   })
 })

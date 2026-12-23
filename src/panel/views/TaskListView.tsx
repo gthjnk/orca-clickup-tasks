@@ -5,15 +5,21 @@ import {
 } from 'orca'
 import * as api from '../api'
 import * as s from '../state'
+import * as v3 from '../v03-actions'
+import * as vs from '../v03-state'
 import { BrowseView } from './BrowseView'
 import { FilterPanel } from './FilterPanel'
 import { SettingsView } from './SettingsView'
 import { TaskGroups } from './TaskRow'
+import { BulkActionBar, PartialResultsBanner, RemoteSearchPanel, SavedViewsBar } from './V03ListControls'
 
 function Body() {
   const result = read(s.tasks)
   const error = read(s.tasksError)
-  const groups = read(s.groupedTasks)
+  const filter = read(s.tasksFilter)
+  const groupBy = read(vs.taskGroupBy)
+  const bulk = read(vs.bulkState)
+  const groups = result ? v3.groupTasksByMode(result.tasks, filter, groupBy, Date.now()) : []
   if (error && !result) {
     return (
       <Callout tone="danger" title="Could not load tasks">
@@ -31,7 +37,14 @@ function Body() {
   if (!result) return <Skeleton lines={6} />
   if (result.tasks.length === 0) return <EmptyState icon="check" title="No open tasks assigned to you" />
   if (groups.length === 0) return <EmptyState icon="search" title="No tasks match" description="Try a different search, List or filter." />
-  return <TaskGroups groups={groups} />
+  return (
+    <TaskGroups
+      groups={groups}
+      selectable={bulk.active}
+      selectedIds={bulk.selectedIds}
+      onToggleSelect={v3.toggleBulkTaskSelection}
+    />
+  )
 }
 
 function MyTasks() {
@@ -42,9 +55,23 @@ function MyTasks() {
   const active = read(s.activeFilterCount)
   const shown = read(s.filteredCount)
   const open = read(s.filtersOpen).tasks
+  const groupBy = read(vs.taskGroupBy)
+  const visibleTasks = result ? v3.groupTasksByMode(result.tasks, filter, groupBy, Date.now()).flatMap((g) => g.tasks) : []
   return (
     <Stack gap="md">
-      {error && result ? <Callout tone="warning">{api.messageFor(error)}</Callout> : null}
+      {error && result ? (
+        <Callout tone="warning">
+          <Stack gap="xs">
+            <Text size="xs">{api.messageFor(error)}</Text>
+            <Row>
+              <Button size="sm" variant="outline" onPress={() => void api.loadTasks(true)}>
+                Retry
+              </Button>
+            </Row>
+          </Stack>
+        </Callout>
+      ) : null}
+      <RemoteSearchPanel />
       <FilterPanel
         which="tasks"
         filter={filter}
@@ -56,7 +83,10 @@ function MyTasks() {
         onTogglePreset={api.togglePreset}
         onClear={api.clearFilters}
       />
+      <SavedViewsBar />
+      <BulkActionBar visibleTasks={visibleTasks} />
       <Body />
+      <PartialResultsBanner />
       {result ? (
         <Text size="xs" muted>
           {`${active > 0 ? `${shown} of ${result.tasks.length}` : result.tasks.length} open ${result.tasks.length === 1 ? 'task' : 'tasks'} assigned to you`}
@@ -79,7 +109,7 @@ export function TaskListView() {
   const team = auth?.teams.find((t) => t.id === auth.teamId)?.name ?? 'ClickUp'
   return (
     <Stack gap="md">
-      <Row justify="between" align="center">
+      <Row justify="between" align="center" wrap gap="xs">
         <Stack gap="none">
           <Heading level={2}>ClickUp Tasks</Heading>
           <Text size="xs" muted>

@@ -1,7 +1,7 @@
 // Test doubles for the worker's ports. Test-only: never imported by production code.
 import type { PluginPanelEvents } from 'orca'
 import type {
-  ChecklistAction, ClickUpUser, CommentCursor, CommentInput, CommentPage, Person, SpaceChildren, SpaceRef, StatusOption, TaskComment, TaskDetail, TaskPatch, TaskSummary, Team
+  ChecklistAction, ClickUpUser, CommentCursor, CommentInput, CommentPage, Person, SpaceChildren, SpaceRef, StatusOption, TaskComment, TaskCreateInput, TaskDetail, TaskPatch, TaskSummary, Team, TimeEntryHistory, TimeEntryRef
 } from '../../shared/model'
 import type { TaskTracker } from '../../tracker/tracker'
 import type { PanelPoster, SecretStore } from '../ports'
@@ -32,6 +32,8 @@ export function taskDetail(overrides: Partial<TaskDetail> = {}): TaskDetail {
     timeSpentMs: null,
     attachments: [],
     customFields: [],
+    editableCustomFields: [],
+    customFieldDefinitions: [],
     ...overrides
   }
 }
@@ -63,6 +65,10 @@ export class FakeTracker implements TaskTracker {
   members: Person[] = [{ id: 'u1', name: 'Linh N.', initials: 'LN' }]
   spaceTags: string[] = ['backend', 'billing']
   nextSubtaskId = 'sub1'
+  nextCreatedTaskId = 'created1'
+  runningTimeEntry: TimeEntryRef | null = null
+  startedTimeEntry: TimeEntryRef = { id: 'time1', taskId: null, taskName: null, startedAt: 1000, durationMs: -1, description: null }
+  stoppedTimeEntry: TimeEntryRef = { id: 'time1', taskId: '86c1x2a', taskName: 'Migrate billing webhooks to v2', startedAt: 1000, durationMs: 60_000, description: null }
   fail: Partial<Record<keyof TaskTracker, Error>> = {}
 
   private record(method: keyof TaskTracker, args: unknown[]): void {
@@ -79,6 +85,7 @@ export class FakeTracker implements TaskTracker {
   async listMyTasks(teamId: string, userId: string) { this.record('listMyTasks', [teamId, userId]); return this.tasks }
   async getTask(taskId: string) { this.record('getTask', [taskId]); return this.detail }
   async listStatuses(listId: string) { this.record('listStatuses', [listId]); return this.statuses }
+  async listCustomFields(teamId: string) { this.record('listCustomFields', [teamId]); return [] }
   async setStatus(taskId: string, status: string) { this.record('setStatus', [taskId, status]) }
   async updateTask(taskId: string, patch: TaskPatch) { this.record('updateTask', [taskId, patch]) }
   async addTag(taskId: string, name: string) { this.record('addTag', [taskId, name]) }
@@ -90,6 +97,29 @@ export class FakeTracker implements TaskTracker {
     this.record('createSubtask', [listId, parentId, name])
     return this.nextSubtaskId
   }
+  async createTask(listId: string, input: TaskCreateInput) {
+    this.record('createTask', [listId, input])
+    const assignees = (input.assignees ?? []).map(
+      (id) => this.members.find((member) => member.id === id) ?? { id, name: id, initials: id.slice(0, 2).toUpperCase() }
+    )
+    return { ...this.detail, id: this.nextCreatedTaskId, list: { ...this.detail.list, id: listId }, name: input.name, assignees }
+  }
+  async getRunningTimeEntry(teamId: string) { this.record('getRunningTimeEntry', [teamId]); return this.runningTimeEntry }
+  async startTimeEntry(teamId: string, taskId: string) {
+    this.record('startTimeEntry', [teamId, taskId])
+    const entry = { ...this.startedTimeEntry, taskId, taskName: this.detail.name }
+    this.runningTimeEntry = entry
+    return entry
+  }
+  async stopTimeEntry(teamId: string) {
+    this.record('stopTimeEntry', [teamId])
+    this.runningTimeEntry = null
+    return this.stoppedTimeEntry
+  }
+  async listTimeEntries(teamId: string, taskId: string, options: { from?: number; to?: number; page: number; userId?: string }) { this.record('listTimeEntries', [teamId, taskId, options]); return { entries: [], page: options.page, lastPage: true } }
+  async createTimeEntry(teamId: string, input: { taskId: string; start: number; durationMs: number; description: string }): Promise<TimeEntryHistory> { this.record('createTimeEntry', [teamId, input]); return { id: 'manual1', taskId: input.taskId, start: input.start, durationMs: input.durationMs, description: input.description, editable: true, deletable: true } }
+  async updateTimeEntry(teamId: string, entryId: string, input: { taskId: string; start?: number; durationMs?: number; description?: string }): Promise<TimeEntryHistory> { this.record('updateTimeEntry', [teamId, entryId, input]); return { id: entryId, taskId: input.taskId, start: input.start ?? 1000, durationMs: input.durationMs ?? 60000, description: input.description ?? '', editable: true, deletable: true } }
+  async deleteTimeEntry(teamId: string, entryId: string) { this.record('deleteTimeEntry', [teamId, entryId]) }
   async addComment(taskId: string, comment: CommentInput) { this.record('addComment', [taskId, comment]) }
   async replyComment(commentId: string, comment: CommentInput) { this.record('replyComment', [commentId, comment]) }
   async editComment(commentId: string, edit: { text?: string; assigneeId?: string | null; resolved?: boolean }) {

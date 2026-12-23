@@ -121,6 +121,15 @@ export class AuthService {
     return this.memo.tracker
   }
 
+  /** Replaces credentials in agent-facing text without exposing them to another service. */
+  async redactToken(text: string): Promise<string> {
+    // tracker() already memoizes the current token; prompt building redacts many small fields and
+    // must not hit the secrets store once per checklist item or assignee.
+    const token = this.memo?.token ?? (await this.deps.secrets.get(TOKEN_KEY))
+    const exact = token ? text.split(token).join('[redacted ClickUp token]') : text
+    return exact.replace(/pk_[A-Za-z0-9][A-Za-z0-9_-]{5,}/g, '[redacted ClickUp token]')
+  }
+
   /** Tracker plus the selected Workspace and user. Throws 'not_connected' when either is missing. */
   async session(): Promise<Session> {
     const tracker = await this.tracker()

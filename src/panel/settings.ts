@@ -26,3 +26,17 @@ export async function clearCache(): Promise<void> {
     set(settingsSaving, false)
   }
 }
+
+export async function copyDiagnostics(): Promise<void> {
+  set(settingsSaving, true)
+  set(settingsError, null)
+  set(settingsNotice, null)
+  try {
+    await call('diagnostics.copy')
+    set(settingsNotice, 'Redacted diagnostics copied to the clipboard')
+  } catch (error) {
+    set(settingsError, toErrorShape(error))
+  } finally {
+    set(settingsSaving, false)
+  }
+}

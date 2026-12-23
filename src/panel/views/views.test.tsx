@@ -1,5 +1,8 @@
 // View tests: mount the real panel entry over a mock host that answers Result envelopes.
-import { assert, describe, mockHost, mount, test } from 'orca/testing'
+import { read } from 'orca'
+import { assert, describe, hostError, mockHost, mount, test } from 'orca/testing'
+import * as actions from '../api'
+import * as state from '../state'
 import * as panel from '../../panel'
 import { checkChildren, checkComments, checkSpaces, checkTasks } from '../check-fixtures'
 import type { AuthState, StatusOption, TaskDetail } from '../../shared/model'
@@ -33,7 +36,26 @@ const statuses: StatusOption[] = [
   { name: 'in progress', type: 'custom', order: 1 },
   { name: 'review', type: 'custom', order: 2 }
 ]
+const orcaSettings = {
+  projects: [{ id: 'p1', hostId: 'local', name: 'Acme app', path: '/acme', kind: 'git' }],
+  projectId: 'p1',
+  projectHostId: 'local',
+  agent: 'devin',
+  projectByList: {},
+  truncated: false
+}
+
 const ok = <T,>(value: T) => ({ ok: true, value })
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
 
 function requests(extra: Record<string, unknown> = {}) {
   return {
@@ -41,6 +63,9 @@ function requests(extra: Record<string, unknown> = {}) {
     'tasks.list': ok({ tasks: checkTasks, fetchedAt: Date.now(), stale: false }),
     'tasks.get': ok(detail),
     'tasks.statuses': ok(statuses),
+    'time.current': ok(null),
+    'orca.links': ok({}),
+    'orca.settings': ok(orcaSettings),
     ...extra
   } as never
 }
@@ -741,6 +766,333 @@ describe('task editing (8b)', () => {
     await view.press({ text: 'Send' } as never)
     const text = JSON.stringify(view.tree())
     assert.ok(text.includes('No permission in ClickUp'), text)
+    assert.deepEqual([...view.errors], [])
+  })
+})
+
+describe('time tracking, task creation and Orca execution', () => {
+  const openDetail = async (view: { press: (t: never) => Promise<void> }) => {
+    await view.press({ type: 'ListItem', label: 'Migrate billing webhooks to v2' } as never)
+  }
+  const runningHere = {
+    id: 'time1',
+    taskId: detail.id,
+    taskName: detail.name,
+    startedAt: Date.now() - 65_000,
+    durationMs: -65_000,
+    description: null
+  }
+  const orcaLink = {
+    taskId: detail.id,
+    workspaceId: 'w1',
+    projectId: 'p1',
+    projectHostId: 'local',
+    projectName: 'Acme app',
+    workspaceName: 'ENG-142 Migrate billing webhooks',
+    branch: 'eng-142-migrate-billing-webhooks',
+    path: '/acme/w1',
+    hostId: 'local',
+    agent: 'devin',
+    terminalId: 'term1',
+    createdAt: Date.now() - 120_000,
+    exists: true,
+    workspaceState: 'working',
+    agents: [{ terminalId: 'term1', title: 'Devin', agent: 'devin', state: 'working', stateStartedAt: Date.now() - 60_000 }]
+  }
+
+  test('browse composer validates, creates a top-level task and opens it', async () => {
+    const created = { ...detail, id: 'created1', name: 'Write rollout plan' }
+    const host = mockHost({
+      requests: requests({
+        'browse.tasks': ok({ listId: 'L-web', page: 0, lastPage: true, tasks: [checkTasks[0]] }),
+        'tasks.create': ok(created),
+        'tasks.get': ok(created),
+        'tasks.comments': ok({ comments: [], next: null })
+      })
+    })
+    const view = await mount(panel, {
+      host,
+      persisted: { plugin: { activeTab: 'browse', browseSelection: { list: { id: 'L-web', name: 'Sprint 42', breadcrumb: 'Web App' }, includeClosed: false } } }
+    })
+    await view.press({ text: 'New task' } as never)
+    assert.ok(JSON.stringify(view.tree()).includes('New task in this List'))
+    assert.equal(callsOf(host, 'tasks.create').length, 0, 'the disabled empty form sends nothing')
+    await view.type({ label: 'Task name' } as never, 'Write rollout plan')
+    await view.type({ label: 'Description (Markdown)' } as never, '## Rollout\n\n- one')
+    await view.select({ label: 'Priority' } as never, 'high')
+    await view.type({ label: 'Due date' } as never, 'tomorrow')
+    await view.press({ text: 'Create task' } as never)
+    const sent = JSON.stringify(callsOf(host, 'tasks.create')[0])
+    assert.ok(sent.includes('"listId":"L-web"'), sent)
+    assert.ok(sent.includes('"name":"Write rollout plan"'), sent)
+    assert.ok(sent.includes('"priority":"high"'), sent)
+    assert.ok(sent.includes('"assignees":["u1"]'), sent)
+    assert.ok(JSON.stringify(view.tree()).includes('Write rollout plan'))
+    assert.deepEqual([...view.errors], [])
+    assert.deepEqual([...view.warnings], [])
+  })
+
+  test('timer starts on this task and stops again', async () => {
+    let current: unknown = null
+    const host = mockHost({
+      requests: requests({
+        'time.current': () => ok(current),
+        'time.start': () => {
+          current = runningHere
+          return ok(runningHere)
+        },
+        'time.stop': () => {
+          current = null
+          return ok({ ...runningHere, durationMs: 65_000 })
+        },
+        'tasks.comments': ok({ comments: [], next: null })
+      })
+    })
+    const view = await mount(panel, { host })
+    await openDetail(view)
+    assert.ok(view.find({ text: 'Start timer' } as never), JSON.stringify(view.tree()))
+    await view.press({ text: 'Start timer' } as never)
+    assert.equal(callsOf(host, 'time.start').length, 1)
+    assert.ok(JSON.stringify(view.tree()).includes('Stop timer'))
+    await view.press({ text: 'Stop timer' } as never)
+    assert.equal(callsOf(host, 'time.stop').length, 1)
+    assert.deepEqual([...view.errors], [])
+  })
+
+  test('a timer start conflict keeps the worker\'s task-specific explanation', async () => {
+    const host = mockHost({
+      requests: requests({
+        'time.current': ok(null),
+        'time.start': () => ({ ok: false, error: { code: 'conflict', message: 'A ClickUp timer is already running on “Other task”. Stop it before starting one here.' } }),
+        'tasks.comments': ok({ comments: [], next: null })
+      })
+    })
+    const view = await mount(panel, { host })
+    await openDetail(view)
+    await view.press({ text: 'Start timer' } as never)
+    const text = JSON.stringify(view.tree())
+    assert.ok(text.includes('A ClickUp timer is already running on “Other task”'), text)
+    assert.equal(text.includes('This task changed in ClickUp'), false, text)
+  })
+
+  test('a timer elsewhere is explicit: the row warns and only Stop is offered first', async () => {
+    const elsewhere = { ...runningHere, taskId: 'other', taskName: 'Other task' }
+    const host = mockHost({
+      requests: requests({
+        'time.current': ok(elsewhere),
+        'time.start': () => ({ ok: false, error: { code: 'conflict', message: 'A ClickUp timer is already running on “Other task”.' } }),
+        'tasks.comments': ok({ comments: [], next: null })
+      })
+    })
+    const view = await mount(panel, { host })
+    await openDetail(view)
+    const text = JSON.stringify(view.tree())
+    assert.ok(text.includes('Stop other timer'), text)
+    assert.ok(text.includes('ClickUp allows one running timer'), text)
+    assert.ok(text.includes('Elsewhere'), text)
+    assert.equal(view.find({ text: 'Start timer' } as never), null)
+  })
+
+  test('an Orca start answer timeout is a still-running warning rather than a false failure', async () => {
+    const host = mockHost({
+      requests: requests({
+        'orca.start': () => {
+          throw hostError('timeout', 'The worker did not answer in time.')
+        },
+        'tasks.comments': ok({ comments: [], next: null })
+      })
+    })
+    const view = await mount(panel, { host })
+    await openDetail(view)
+    await view.press({ text: 'Start devin in Orca' } as never)
+    const text = JSON.stringify(view.tree())
+    assert.ok(text.includes('still running in the background'), text)
+    assert.equal(text.includes('Orca could not finish that action'), false, text)
+  })
+
+  test('linked Orca workspaces render live agent state and Open calls orca.open', async () => {
+    const host = mockHost({
+      requests: requests({
+        'orca.links': ok({ [detail.id]: [orcaLink] }),
+        'orca.open': ok({ ok: true }),
+        'tasks.comments': ok({ comments: [], next: null })
+      })
+    })
+    const view = await mount(panel, { host })
+    await openDetail(view)
+    const text = JSON.stringify(view.tree())
+    assert.ok(text.includes('Orca workspaces'), text)
+    assert.ok(text.includes('ENG-142 Migrate billing webhooks'), text)
+    assert.ok(text.includes('working'), text)
+    const linkRequests = callsOf(host, 'orca.links').map((call) => JSON.stringify(call))
+    assert.ok(linkRequests.some((call) => call.includes('"includeAgents":true')), linkRequests.join('\n'))
+    await view.press({ text: 'Open' } as never)
+    assert.equal(callsOf(host, 'orca.open').length, 1)
+    assert.ok(JSON.stringify(callsOf(host, 'orca.open')[0]).includes('"workspaceId":"w1"'))
+    assert.deepEqual([...view.errors], [])
+  })
+
+  test('Start in Orca sends orca.start and inserts the returned workspace link', async () => {
+    let started = false
+    const host = mockHost({
+      requests: requests({
+        'orca.start': () => {
+          started = true
+          return ok({ link: orcaLink, agentStarted: true, agentWarning: null })
+        },
+        'orca.links': () => ok(started ? { [detail.id]: [orcaLink] } : {}),
+        'tasks.comments': ok({ comments: [], next: null })
+      })
+    })
+    const view = await mount(panel, { host })
+    await openDetail(view)
+    await view.press({ text: 'Start devin in Orca' } as never)
+    assert.equal(callsOf(host, 'orca.start').length, 1)
+    assert.ok(JSON.stringify(callsOf(host, 'orca.start')[0]).includes(`"taskId":"${detail.id}"`))
+    const text = JSON.stringify(view.tree())
+    assert.ok(text.includes('Orca workspace created and agent started'), text)
+    assert.ok(text.includes('Target: Acme app · agent devin'), text)
+    assert.ok(text.includes('ENG-142 Migrate billing webhooks'), text)
+    assert.deepEqual([...view.errors], [])
+  })
+
+  test('multiple Orca projects offer a per-List choice and Start sends the explicit project pair', async () => {
+    const second = { id: 'p2', hostId: 'local', name: 'Billing API', path: '/billing', kind: 'git' }
+    const multiSettings = { ...orcaSettings, projects: [orcaSettings.projects[0], second] }
+    const host = mockHost({
+      requests: requests({
+        'orca.settings': ok(multiSettings),
+        'orca.start': ok({ link: { ...orcaLink, projectId: 'p2', projectName: 'Billing API' }, agentStarted: true, agentWarning: null }),
+        'tasks.comments': ok({ comments: [], next: null })
+      })
+    })
+    const view = await mount(panel, { host })
+    await openDetail(view)
+    const before = JSON.stringify(view.tree())
+    assert.ok(before.includes('Project for this List'), before)
+    await view.select({ label: 'Project for this List' } as never, state.orcaProjectKey('p2', 'local'))
+    await view.press({ text: 'Start devin in Orca' } as never)
+    const sent = JSON.stringify(callsOf(host, 'orca.start')[0])
+    assert.ok(sent.includes('"projectId":"p2"'), sent)
+    assert.ok(sent.includes('"projectHostId":"local"'), sent)
+    assert.deepEqual([...view.errors], [])
+  })
+
+  test('with several projects but no default the detail itself can choose one before Start', async () => {
+    const second = { id: 'p2', hostId: 'local', name: 'Billing API', path: '/billing', kind: 'git' }
+    const noDefaultSettings = { ...orcaSettings, projects: [orcaSettings.projects[0], second], projectId: null, projectHostId: null }
+    const host = mockHost({
+      requests: requests({
+        'orca.settings': ok(noDefaultSettings),
+        'orca.start': ok({ link: { ...orcaLink, projectId: 'p2', projectName: 'Billing API' }, agentStarted: true, agentWarning: null }),
+        'tasks.comments': ok({ comments: [], next: null })
+      })
+    })
+    const view = await mount(panel, { host })
+    await openDetail(view)
+    assert.equal(view.find({ text: 'Start devin in Orca' } as never), null)
+    assert.ok(JSON.stringify(view.tree()).includes('Project for this List'))
+    await view.select({ label: 'Project for this List' } as never, state.orcaProjectKey('p2', 'local'))
+    assert.ok(view.find({ text: 'Start devin in Orca' } as never), JSON.stringify(view.tree()))
+    await view.press({ text: 'Start devin in Orca' } as never)
+    const sent = JSON.stringify(callsOf(host, 'orca.start')[0])
+    assert.ok(sent.includes('"projectId":"p2"'), sent)
+  })
+
+  test('a remembered per-List project is preselected without sending an explicit override', async () => {
+    const second = { id: 'p2', hostId: 'local', name: 'Billing API', path: '/billing', kind: 'git' }
+    const rememberedSettings = {
+      ...orcaSettings,
+      projects: [orcaSettings.projects[0], second],
+      projectByList: { 'L-api': { projectId: 'p2', projectHostId: 'local' } }
+    }
+    const host = mockHost({
+      requests: requests({
+        'orca.settings': ok(rememberedSettings),
+        'orca.start': ok({ link: orcaLink, agentStarted: true, agentWarning: null }),
+        'tasks.comments': ok({ comments: [], next: null })
+      })
+    })
+    const view = await mount(panel, { host })
+    await openDetail(view)
+    const text = JSON.stringify(view.tree())
+    const encodedChoice = JSON.stringify(state.orcaProjectKey('p2', 'local')).slice(1, -1)
+    assert.ok(text.includes(encodedChoice), text)
+    await view.press({ text: 'Start devin in Orca' } as never)
+    const sent = JSON.stringify(callsOf(host, 'orca.start')[0])
+    assert.ok(!sent.includes('"projectId"'), sent)
+  })
+
+  test('a stale Orca links response cannot overwrite a newer refresh', async () => {
+    const first = deferred<unknown>()
+    const second = deferred<unknown>()
+    let raceCalls = 0
+    const host = mockHost({
+      requests: requests({
+        'orca.links': (input: { taskIds: string[] }) => {
+          if (!input.taskIds.includes('race-task')) return ok({})
+          raceCalls++
+          return raceCalls === 1 ? first.promise : second.promise
+        }
+      })
+    })
+    await mount(panel, { host })
+    const stale = actions.loadOrcaLinks(['race-task'])
+    const fresh = actions.loadOrcaLinks(['race-task'], { refresh: true })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(raceCalls, 2)
+    second.resolve(ok({ 'race-task': [orcaLink] }))
+    await fresh
+    first.resolve(ok({}))
+    await stale
+    const entry = read(state.orcaLinks)['race-task']
+    assert.equal(entry?.loading, false)
+    assert.equal(entry?.links.length, 1)
+    assert.equal(entry?.links[0]?.workspaceId, 'w1')
+  })
+
+  test('an aggregate links reload keeps agent rows but marks them stale for the next detail open', async () => {
+    let enrichedCalls = 0
+    const host = mockHost({
+      requests: requests({
+        'orca.links': (input: { taskIds: string[]; includeAgents?: boolean }) => {
+          if (!input.taskIds.includes('race-task')) return ok({})
+          if (input.includeAgents === true) {
+            enrichedCalls++
+            return ok({ 'race-task': [orcaLink] })
+          }
+          return ok({ 'race-task': [{ ...orcaLink, agents: [] }] })
+        }
+      })
+    })
+    await mount(panel, { host })
+    await actions.loadOrcaLinks(['race-task'], { includeAgents: true })
+    assert.equal(read(state.orcaLinks)['race-task']?.agentsLoaded, true)
+    assert.equal(read(state.orcaLinks)['race-task']?.links[0]?.agents.length, 1)
+
+    await actions.loadOrcaLinks(['race-task'], { refresh: true })
+    assert.equal(read(state.orcaLinks)['race-task']?.links[0]?.agents.length, 1)
+    assert.equal(read(state.orcaLinks)['race-task']?.agentsLoaded, false)
+
+    await actions.loadOrcaLinks(['race-task'], { includeAgents: true })
+    assert.equal(enrichedCalls, 2)
+    assert.equal(read(state.orcaLinks)['race-task']?.agentsLoaded, true)
+  })
+
+  test('without a configured Git project the section explains setup and can open Settings', async () => {
+    const host = mockHost({
+      requests: requests({
+        'orca.settings': ok({ ...orcaSettings, projectId: null, projectHostId: null }),
+        'tasks.comments': ok({ comments: [], next: null })
+      })
+    })
+    const view = await mount(panel, { host })
+    await openDetail(view)
+    await view.press({ text: 'Open settings' } as never)
+    const text = JSON.stringify(view.tree())
+    assert.ok(text.includes('Orca workspace'), text)
+    assert.ok(text.includes('Default project for task workspaces'), text)
+    assert.ok(text.includes('No default project'), text)
     assert.deepEqual([...view.errors], [])
   })
 })

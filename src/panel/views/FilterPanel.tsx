@@ -1,6 +1,6 @@
 // The filter box shared by My tasks and Browse: a search row with a Filters button, an opening box
 // with every filter, and (when closed with filters on) a one-line summary with Clear.
-import { Box, Button, Grid, Input, Select, Separator, Switch, Text } from 'orca'
+import { Box, Button, Input, Select, Separator, Switch, Text } from 'orca'
 import {
   filterSummary, TASK_PRESETS, type DueFilter, type PriorityFilter, type TaskFilter, type TaskPreset, type TaskSort
 } from '../../shared/task-filter'
@@ -85,10 +85,14 @@ export function FilterPanel(p: FilterPanelProps) {
               )
             })}
           </Box>
-          <Grid columns={2} gap="sm">
-            <Select label="Priority" value={f.priority} options={PRIORITY_OPTIONS} onChange={(v) => p.onPatch({ priority: v as PriorityFilter })} />
-            <Select label="Due" value={f.due} options={DUE_OPTIONS} onChange={(v) => p.onPatch({ due: v as DueFilter })} />
-          </Grid>
+          <Box direction="row" gap="sm" wrap align="center">
+            <Box grow>
+              <Select label="Priority" value={f.priority} options={PRIORITY_OPTIONS} onChange={(v) => p.onPatch({ priority: v as PriorityFilter })} />
+            </Box>
+            <Box grow>
+              <Select label="Due" value={f.due} options={DUE_OPTIONS} onChange={(v) => p.onPatch({ due: v as DueFilter })} />
+            </Box>
+          </Box>
           {p.listOptions ? (
             <Select
               label="List"

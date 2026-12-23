@@ -69,6 +69,15 @@ export interface CustomFieldDto {
   hidden: boolean
   /** The raw value ClickUp reports; shape depends on `type`. */
   value: unknown
+  read_only?: boolean
+}
+
+export interface CustomFieldDefinitionDto {
+  id: string
+  name: string
+  type: string
+  options: { id: string | null; orderindex: number | null; name: string | null }[]
+  read_only: boolean
 }
 
 export interface ChecklistItemDto {

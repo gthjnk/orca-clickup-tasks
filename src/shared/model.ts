@@ -96,7 +96,22 @@ export interface TaskDetail extends TaskSummary {
   attachments: Attachment[]
   /** Simple custom fields with a value, shown in the detail view. Untrusted text. */
   customFields: { name: string; value: string }[]
+  /** Editable custom fields with their schema and raw value. */
+  editableCustomFields?: CustomField[]
+  customFieldDefinitions?: CustomField[]
 }
+
+export type CustomFieldType = 'text' | 'number' | 'currency' | 'drop_down' | 'labels' | 'date' | 'checkbox' | 'people' | 'url'
+export interface CustomFieldOption { id: string; name: string; orderindex?: number }
+export interface CustomField {
+  id: string
+  name: string
+  type: CustomFieldType | string
+  value: unknown
+  options: CustomFieldOption[]
+  readOnly: boolean
+}
+export type CustomFieldValue = string | number | boolean | null | string[] | DateValue
 
 /** One task comment (newest first in a page). Untrusted text. */
 export interface TaskComment {
@@ -135,6 +150,7 @@ export interface TaskPatch {
   watchers?: { add: string[]; remove: string[] }
   /** Makes this task a subtask of that task. */
   parentId?: string
+  customFields?: Record<string, CustomFieldValue>
 }
 
 /** The fields the panel can lock after ClickUp refused a write ('forbidden'). */
@@ -239,10 +255,25 @@ export interface AuthState {
 
 export interface TaskListResult {
   tasks: TaskSummary[]
+  /** Pagination status for My Tasks. */
+  truncated?: boolean
+  loadedPages?: number
+  loadedTaskCount?: number
+  nextPage?: number | null
+  ceilingReached?: boolean
+  ceilingMessage?: string | null
   /** Epoch ms of the ClickUp fetch these tasks came from. */
   fetchedAt: number
   /** True when the cache is older than the refresh window; the panel may ask for a refresh. */
   stale: boolean
+}
+
+export interface TaskSearchResult {
+  query: string
+  page: number
+  tasks: TaskSummary[]
+  lastPage: boolean
+  truncated: boolean
 }
 
 export interface UpdateTaskRequest {
@@ -251,4 +282,157 @@ export interface UpdateTaskRequest {
   status?: string
   /** Comment text (plain); omit or empty to post none. */
   comment?: string
+}
+
+
+/** The fields the Browse composer can set on a new top-level task. */
+export interface TaskCreateInput {
+  name: string
+  /** Markdown; omitted when empty. */
+  markdownDescription?: string
+  priority?: Priority | null
+  dueDate?: DateValue | null
+  /** ClickUp member ids to assign; the composer uses the connected user's id. */
+  assignees?: string[]
+  /** Custom field values keyed by ClickUp field id. */
+  customFields?: Record<string, CustomFieldValue>
+}
+
+// ── ClickUp time tracking ─────────────────────────────────────────────────
+
+/** A ClickUp time entry as the plugin needs it. Negative duration means the timer is running. */
+export interface TimeEntryRef {
+  id: string
+  taskId: string | null
+  taskName: string | null
+  /** Epoch ms when the entry started. */
+  startedAt: number
+  /** Milliseconds; negative while running (ClickUp's wire convention), positive once stopped. */
+  durationMs: number
+  description: string | null
+  editable?: boolean
+  deletable?: boolean
+}
+
+export interface TimeEntryHistory {
+  id: string
+  taskId: string
+  start: number
+  durationMs: number
+  description: string
+  editable: boolean
+  deletable: boolean
+}
+
+export interface TimeEntriesPage {
+  entries: TimeEntryHistory[]
+  page: number
+  lastPage: boolean
+}
+
+export interface TimeEntryInput {
+  taskId: string
+  start: number
+  durationMs: number
+  description: string
+}
+
+export interface WorkspaceLifecycleState {
+  taskId: string
+  links: OrcaWorkspaceLinkState[]
+  supported: { resume: boolean; stop: boolean; open: boolean; copyBranch: boolean; copyPath: boolean; forget: boolean }
+}
+
+export type WorkspaceLifecycleAction = 'open' | 'resume' | 'stop' | 'copyBranch' | 'copyPath' | 'forget'
+export interface WorkspaceLifecycleActionResult { ok: true; state?: WorkspaceLifecycleState }
+
+// ── Orca execution integration ────────────────────────────────────────────
+
+/** A project Orca can create workspaces in. `hostId` disambiguates projects across local/SSH hosts. */
+export interface OrcaProjectRef {
+  id: string
+  hostId: string | null
+  name: string
+  path: string
+  kind: 'git' | 'folder'
+  /** Hidden projects are retained by the host adapter so services can exclude them explicitly. */
+  hidden?: boolean
+}
+
+export type OrcaWorkspaceState = 'working' | 'permission' | 'done' | 'active' | 'inactive'
+
+/** One workspace row as workspace.list reports it. */
+export interface OrcaWorkspaceRow {
+  id: string
+  kind: 'worktree' | 'folder'
+  name: string
+  projectId: string | null
+  path: string
+  branch: string | null
+  hostId: string | null
+  status: { state: OrcaWorkspaceState; unread: boolean; terminalCount: number; lastActivityAt: number | null } | null
+}
+
+/** One agent in a workspace, as agents.list reports it. */
+export interface OrcaAgentStatus {
+  terminalId: string | null
+  title: string | null
+  agent: string | null
+  state: 'working' | 'blocked' | 'waiting' | 'done'
+  stateStartedAt: number
+}
+
+/** Durable association between a ClickUp task and one Orca workspace created for it. */
+export interface OrcaWorkspaceLink {
+  taskId: string
+  /** The id workspace.create answered (kept because workspace.open accepts it). */
+  workspaceId: string
+  /** The id workspace.list rows and workspace/agent events use, once reconciled. */
+  workspaceListId?: string | null
+  projectId: string
+  projectHostId: string | null
+  projectName: string
+  workspaceName: string
+  branch: string | null
+  path: string | null
+  hostId: string | null
+  /** Agent command configured at creation time, or null for a workspace without one. */
+  agent: string | null
+  terminalId: string | null
+  createdAt: number
+}
+
+/** A stored link enriched with live Orca state. Missing workspaces stay visible as removed. */
+export interface OrcaWorkspaceLinkState extends OrcaWorkspaceLink {
+  /** true: present; false: absent from a complete list; null: the host list was truncated, so absence is unknown. */
+  exists: boolean | null
+  workspaceState: OrcaWorkspaceState | null
+  agents: OrcaAgentStatus[]
+}
+
+/** A project/host pair, stored per ClickUp List when a person starts a task there. */
+export interface OrcaProjectChoice {
+  projectId: string
+  projectHostId: string | null
+}
+
+/** Settings for the ClickUp task → Orca workspace flow. */
+export interface OrcaIntegrationSettings {
+  projects: OrcaProjectRef[]
+  projectId: string | null
+  projectHostId: string | null
+  /** Agent command to launch after creating a workspace; '' means none. */
+  agent: string
+  /** Deliberate per-List project choices, keyed by ClickUp List id and filtered to visible projects. */
+  projectByList: Record<string, OrcaProjectChoice>
+  /** True when project.list cut its answer off; the picker still shows what it received. */
+  truncated: boolean
+}
+
+/** What orca.start answers. Integrated agent launch is best-effort: failure still leaves the created workspace linked. */
+export interface OrcaStartResult {
+  link: OrcaWorkspaceLinkState
+  agentStarted: boolean
+  /** Human-readable launch failure; the workspace was still created and linked. */
+  agentWarning: string | null
 }

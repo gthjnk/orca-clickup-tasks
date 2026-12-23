@@ -102,6 +102,12 @@ describe('createClickUpHttp', () => {
     assert.equal(e2.retryAfterMs, 1000)
   })
 
+  test('honors Retry-After instead of using the reset header or a short cap', async () => {
+    const none = fakeFetch({ status: 429, headers: { 'Retry-After': '9' } })
+    const error = await codeOf(createClickUpHttp({ token: 't', fetch: none.fetch, maxRetries: 0 }).request('GET', '/x'))
+    assert.equal(error.retryAfterMs, 9000)
+  })
+
   test('404 and ITEM_015 / ACCESS_* are not_found', async () => {
     const a = fakeFetch({ status: 404, body: {} })
     assert.equal((await codeOf(createClickUpHttp({ token: 't', fetch: a.fetch }).request('GET', '/task/1'))).code, 'not_found')

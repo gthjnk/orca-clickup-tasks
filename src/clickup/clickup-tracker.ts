@@ -2,15 +2,17 @@
 // Raw DTOs live in ./dto.ts, DTO → model mapping in ./mapper.ts.
 import { PluginError } from '../shared/errors'
 import { commentParts } from '../shared/edit'
-import type { CommentInput, DateValue, Priority, TaskPatch, TaskSummary } from '../shared/model'
+import type { CommentInput, DateValue, Priority, TaskCreateInput, TaskPatch, TaskSummary } from '../shared/model'
 import type { TaskTracker, TaskTrackerFactory } from '../tracker/tracker'
 import { createClickUpHttp, type ClickUpHttp, type FetchLike } from './http'
 import {
   mapCommentPage,
   mapPerson,
+  mapTimeEntryHistory,
   mapTaskDetail,
   mapTaskSummary,
   parseComments,
+  mapCustomFieldModel,
   parseCreatedId,
   parseMembers,
   parseSpaceChildren,
@@ -19,6 +21,8 @@ import {
   parseStatuses,
   parseTask,
   parseTaskPage,
+  parseTimeEntry,
+  parseTimeEntries,
   parseTeams,
   parseUser
 } from './mapper'
@@ -32,6 +36,7 @@ function requireId(value: string, what: string): string {
 }
 
 export function createClickUpTracker(http: ClickUpHttp): TaskTracker {
+  const fieldCache = new Map<string, { at: number; fields: import('../shared/model').CustomField[] }>()
   return {
     async verify() {
       return parseUser(await http.request<unknown>('GET', '/user'))
@@ -39,6 +44,22 @@ export function createClickUpTracker(http: ClickUpHttp): TaskTracker {
 
     async listTeams() {
       return parseTeams(await http.request<unknown>('GET', '/team'))
+    },
+
+    async listMyTasksPage(teamId, userId, page) {
+      const json = await http.request<unknown>('GET', `/team/${requireId(teamId, 'teamId')}/task`, {
+        query: { assignees: [userId], include_closed: false, subtasks: true, page }
+      })
+      const result = parseTaskPage(json)
+      return { tasks: result.tasks.map(mapTaskSummary), rawCount: result.rawCount, lastPage: result.lastPage === true || result.rawCount < PAGE_SIZE }
+    },
+
+    async searchTasks(teamId, query, page) {
+      const json = await http.request<unknown>('GET', `/team/${requireId(teamId, 'teamId')}/task`, {
+        query: { search: query, include_closed: true, subtasks: true, page }
+      })
+      const result = parseTaskPage(json)
+      return { tasks: result.tasks.map(mapTaskSummary), rawCount: result.rawCount, lastPage: result.lastPage === true || result.rawCount < PAGE_SIZE }
     },
 
     async listMyTasks(teamId, userId, options) {
@@ -65,7 +86,18 @@ export function createClickUpTracker(http: ClickUpHttp): TaskTracker {
       const json = await http.request<unknown>('GET', `/task/${requireId(taskId, 'taskId')}`, {
         query: { include_markdown_description: true, include_subtasks: true }
       })
-      return mapTaskDetail(parseTask(json))
+      const task = mapTaskDetail(parseTask(json))
+      if (task.list.id) {
+        try {
+          const definitions = await this.listCustomFields(task.list.id)
+          task.customFieldDefinitions = definitions
+          task.editableCustomFields = (task.editableCustomFields ?? []).map((f) => ({ ...f, readOnly: definitions.find((d) => d.id === f.id)?.readOnly ?? f.readOnly }))
+        } catch (error) {
+          // Schema enrichment is optional. A plan or transient schema endpoint failure must not hide a task detail.
+          if (error instanceof PluginError && error.code === 'auth_invalid') throw error
+        }
+      }
+      return task
     },
 
     async listSpaces(teamId) {
@@ -112,12 +144,45 @@ export function createClickUpTracker(http: ClickUpHttp): TaskTracker {
       return parseStatuses(await http.request<unknown>('GET', `/list/${requireId(listId, 'listId')}`))
     },
 
+    async listCustomFields(listId) {
+      const key = listId
+      const cached = fieldCache.get(key)
+      if (cached && Date.now() - cached.at < 60 * 60_000) return cached.fields
+      const json = await http.request<unknown>('GET', `/list/${requireId(listId, 'listId')}/field`)
+      const fields = Array.isArray((json as { fields?: unknown })?.fields) ? (json as { fields: unknown[] }).fields : []
+      const result = fields.flatMap((raw): ReturnType<typeof mapCustomFieldModel>[] => {
+        if (!raw || typeof raw !== 'object') return []
+        const r = raw as Record<string, unknown>
+        if (typeof r.id !== 'string' || typeof r.name !== 'string' || typeof r.type !== 'string') return []
+        const config = r.type_config && typeof r.type_config === 'object' ? r.type_config as Record<string, unknown> : {}
+        const options = Array.isArray(config.options) ? config.options.flatMap((o) => {
+          if (!o || typeof o !== 'object') return []
+          const x = o as Record<string, unknown>
+          return [{ id: typeof x.id === 'string' ? x.id : null, name: typeof x.name === 'string' ? x.name : null, orderindex: typeof x.orderindex === 'number' ? x.orderindex : null }]
+        }) : []
+        const supported = ['text', 'short_text', 'number', 'currency', 'drop_down', 'labels', 'date', 'checkbox', 'people', 'url'].includes(r.type)
+        return [mapCustomFieldModel({ id: r.id, name: r.name, type: r.type, options, read_only: r.read_only === true || !supported })]
+      })
+      fieldCache.set(key, { at: Date.now(), fields: result })
+      if (fieldCache.size > 100) fieldCache.delete(fieldCache.keys().next().value as string)
+      return result
+    },
+
     async setStatus(taskId, status) {
       await http.request('PUT', `/task/${requireId(taskId, 'taskId')}`, { body: { status } })
     },
 
     async updateTask(taskId, patch) {
-      await http.request('PUT', `/task/${requireId(taskId, 'taskId')}`, { body: patchBody(patch) })
+      // ClickUp exposes no transactional or batch endpoint for custom fields. Preflight every
+      // path and value before the first write so malformed input cannot partially mutate a task.
+      // A server/network failure after writes begin can still leave earlier fields applied.
+      const encodedTaskId = requireId(taskId, 'taskId')
+      const customFieldUpdates = preflightCustomFieldUpdates(patch.customFields)
+      const body = patchBody(patch)
+      if (Object.keys(body).length > 0) await http.request('PUT', `/task/${encodedTaskId}`, { body })
+      for (const [fieldPath, wireValue] of customFieldUpdates) {
+        await http.request('POST', `/task/${encodedTaskId}/field/${fieldPath}`, { body: { value: wireValue } })
+      }
     },
 
     async addTag(taskId, name) {
@@ -183,6 +248,67 @@ export function createClickUpTracker(http: ClickUpHttp): TaskTracker {
       return parseCreatedId(json)
     },
 
+    async createTask(listId, input) {
+      const json = await http.request<unknown>('POST', `/list/${requireId(listId, 'listId')}/task`, {
+        body: createBody(input)
+      })
+      return mapTaskDetail(parseTask(json))
+    },
+
+    async getRunningTimeEntry(teamId) {
+      const json = await http.request<unknown>('GET', `/team/${requireId(teamId, 'teamId')}/time_entries/current`)
+      return parseTimeEntry(json)
+    },
+
+    async startTimeEntry(teamId, taskId) {
+      requireId(taskId, 'taskId')
+      const json = await http.request<unknown>('POST', `/team/${requireId(teamId, 'teamId')}/time_entries/start`, {
+        body: { tid: taskId }
+      })
+      const entry = parseTimeEntry(json)
+      if (entry === null) throw new PluginError('clickup_unavailable', 'ClickUp did not return the timer it started.')
+      return entry
+    },
+
+    async stopTimeEntry(teamId) {
+      const json = await http.request<unknown>('POST', `/team/${requireId(teamId, 'teamId')}/time_entries/stop`, { body: {} })
+      const entry = parseTimeEntry(json)
+      if (entry === null) throw new PluginError('not_found', 'No timer is running.')
+      return entry
+    },
+
+    async listTimeEntries(teamId, taskId, options) {
+      const json = await http.request<unknown>('GET', `/team/${requireId(teamId, 'teamId')}/time_entries`, {
+        query: { task_id: taskId, ...(options.userId === undefined ? {} : { assignee: options.userId }), ...(options.from === undefined ? {} : { start_date: options.from }), ...(options.to === undefined ? {} : { end_date: options.to }), page: options.page }
+      })
+      const parsed = parseTimeEntries(json)
+      return { entries: parsed.entries, page: options.page, lastPage: parsed.lastPage }
+    },
+
+    async createTimeEntry(teamId, input) {
+      const json = await http.request<unknown>('POST', `/team/${requireId(teamId, 'teamId')}/time_entries/manual`, {
+        body: { tid: input.taskId, start: input.start, duration: input.durationMs, description: input.description }
+      })
+      const entry = parseTimeEntry(json)
+      if (!entry) throw new PluginError('clickup_unavailable', 'ClickUp did not return the time entry it created.')
+      return mapTimeEntryHistory(entry)
+    },
+
+    async updateTimeEntry(teamId, entryId, input) {
+      const body: Record<string, unknown> = { tid: input.taskId }
+      if (input.start !== undefined) body.start = input.start
+      if (input.durationMs !== undefined) body.duration = input.durationMs
+      if (input.description !== undefined) body.description = input.description
+      const json = await http.request<unknown>('PUT', `/team/${requireId(teamId, 'teamId')}/time_entries/${requireId(entryId, 'entryId')}`, { body })
+      const entry = parseTimeEntry(json)
+      if (!entry) throw new PluginError('clickup_unavailable', 'ClickUp did not return the time entry it updated.')
+      return mapTimeEntryHistory(entry)
+    },
+
+    async deleteTimeEntry(teamId, entryId) {
+      await http.request('DELETE', `/team/${requireId(teamId, 'teamId')}/time_entries/${requireId(entryId, 'entryId')}`)
+    },
+
     async addComment(taskId, comment) {
       const id = await postComment(http, `/task/${requireId(taskId, 'taskId')}/comment`, comment)
       if (id !== null && comment.mentions.length > 0) {
@@ -244,7 +370,57 @@ export function patchBody(patch: TaskPatch): Record<string, unknown> {
     body.watchers = { add: patch.watchers.add.map(Number), rem: patch.watchers.remove.map(Number) }
   }
   if (patch.parentId !== undefined) body.parent = patch.parentId
+  delete (body as Record<string, unknown>).customFields
   return body
+}
+
+/** The POST /list/{id}/task body for the Browse composer; unset optional fields are omitted. */
+export function createBody(input: TaskCreateInput): Record<string, unknown> {
+  const body: Record<string, unknown> = { name: input.name }
+  if (input.markdownDescription !== undefined && input.markdownDescription.trim() !== '') {
+    body.markdown_content = input.markdownDescription
+  }
+  if (input.priority !== undefined && input.priority !== null) body.priority = PRIORITY_WIRE[input.priority]
+  if (input.dueDate !== undefined && input.dueDate !== null) Object.assign(body, dateBody('due', input.dueDate))
+  if (input.assignees !== undefined && input.assignees.length > 0) body.assignees = input.assignees.map(Number)
+  if (input.customFields !== undefined && Object.keys(input.customFields).length > 0) {
+    body.custom_fields = Object.entries(input.customFields).map(([id, value]) => ({ id, value: customFieldWireValue(value) }))
+  }
+  return body
+}
+
+
+function customFieldWireValue(value: unknown): unknown {
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    const date = value as { at?: unknown; hasTime?: unknown }
+    if (typeof date.at === 'number' && typeof date.hasTime === 'boolean') return date.at
+  }
+  return value
+}
+
+/**
+ * Validates all custom-field writes before updateTask sends its first request.
+ * ClickUp has no transaction for the per-field POST endpoint, so this is the strongest
+ * atomicity available for local validation failures.
+ */
+function preflightCustomFieldUpdates(customFields: TaskPatch['customFields']): [string, unknown][] {
+  if (!customFields) return []
+  const updates: [string, unknown][] = []
+  for (const [fieldId, value] of Object.entries(customFields)) {
+    const fieldPath = requireId(fieldId, 'fieldId')
+    const wireValue = customFieldWireValue(value)
+    try {
+      const encoded = JSON.stringify({ value: wireValue })
+      if (encoded === undefined) throw new Error('undefined value')
+    } catch {
+      throw new PluginError('invalid_input', `Invalid value for custom field "${fieldId}".`)
+    }
+    if (typeof wireValue === 'number' && !Number.isFinite(wireValue)) {
+      throw new PluginError('invalid_input', `Invalid value for custom field "${fieldId}".`)
+    }
+    updates.push([fieldPath, wireValue])
+  }
+  return updates
 }
 
 /** POSTs a comment or reply; answers the new comment's id, or null when ClickUp hid it. */

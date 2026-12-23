@@ -273,6 +273,29 @@ describe('createClickUpTracker', () => {
     })
   })
 
+  test('updateTask preflights every custom field before any mutation', async () => {
+    const { tracker, calls } = setup([{ status: 200, body: {} }])
+    await assert.rejects(
+      tracker.updateTask('t1', {
+        name: 'must not be written',
+        customFields: { first: 'ok', ' ': 'invalid field id' }
+      }),
+      (error: unknown) => error instanceof PluginError && error.code === 'invalid_input'
+    )
+    assert.equal(calls.length, 0)
+  })
+
+  test('updateTask rejects an unserializable custom field before the task PUT', async () => {
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    const { tracker, calls } = setup([{ status: 200, body: {} }])
+    await assert.rejects(
+      tracker.updateTask('t1', { name: 'must not be written', customFields: { first: circular as never } }),
+      (error: unknown) => error instanceof PluginError && error.code === 'invalid_input'
+    )
+    assert.equal(calls.length, 0)
+  })
+
   test('tags add and remove hit /task/{id}/tag/{name}', async () => {
     const { tracker, calls } = setup([{ status: 200, body: {} }])
     await tracker.addTag('t1', 'billing v2')
@@ -352,5 +375,101 @@ describe('createClickUpTracker', () => {
     await t2.deleteComment('90120')
     assert.equal(c2[2].method, 'DELETE')
     assert.equal(c2[2].url, `${BASE}/comment/90120`)
+  })
+})
+
+describe('createClickUpTracker task creation and time tracking', () => {
+  test('createTask POSTs the composer fields and answers the created detail', async () => {
+    const { tracker, calls } = setup([{ status: 200, body: TASK_DETAIL }])
+    const created = await tracker.createTask('901100', {
+      name: 'Write rollout plan',
+      markdownDescription: '## Plan\n\n- one',
+      priority: 'high',
+      dueDate: { at: 1_795_000_000_000, hasTime: true },
+      assignees: ['183']
+    })
+    assert.equal(created.id, '86c1x2a')
+    assert.equal(calls[0].method, 'POST')
+    assert.equal(calls[0].url, `${BASE}/list/901100/task`)
+    assert.deepEqual(JSON.parse(calls[0].body!), {
+      name: 'Write rollout plan',
+      markdown_content: '## Plan\n\n- one',
+      priority: 2,
+      due_date: 1_795_000_000_000,
+      due_date_time: true,
+      assignees: [183]
+    })
+  })
+
+  test('createTask omits empty optional fields', async () => {
+    const { tracker, calls } = setup([{ status: 200, body: TASK_DETAIL }])
+    await tracker.createTask('901100', { name: 'Small task', markdownDescription: '  ', priority: null, dueDate: null, assignees: [] })
+    assert.deepEqual(JSON.parse(calls[0].body!), { name: 'Small task' })
+  })
+
+  const running = {
+    data: {
+      id: 'time1',
+      task: { id: '86c1x2a', name: 'Migrate billing webhooks' },
+      start: '1790000000000',
+      duration: -42,
+      description: '',
+      tags: []
+    }
+  }
+
+  test('getRunningTimeEntry reads current and maps a negative duration as running', async () => {
+    const { tracker, calls } = setup([{ status: 200, body: running }])
+    const entry = await tracker.getRunningTimeEntry('9001234')
+    assert.equal(calls[0].url, `${BASE}/team/9001234/time_entries/current`)
+    assert.equal(entry?.taskId, '86c1x2a')
+    assert.equal(entry?.durationMs, -42)
+    assert.equal(entry?.description, null)
+  })
+
+  test('getRunningTimeEntry accepts null and empty-array no-timer answers', async () => {
+    for (const body of [{ data: null }, { data: [] }]) {
+      const { tracker } = setup([{ status: 200, body }])
+      assert.equal(await tracker.getRunningTimeEntry('9001234'), null)
+    }
+  })
+
+  test('startTimeEntry validates the task id and POSTs tid', async () => {
+    const { tracker, calls } = setup([{ status: 200, body: running }])
+    const entry = await tracker.startTimeEntry('9001234', '86c1x2a')
+    assert.equal(entry?.id, 'time1')
+    assert.equal(calls[0].method, 'POST')
+    assert.equal(calls[0].url, `${BASE}/team/9001234/time_entries/start`)
+    assert.deepEqual(JSON.parse(calls[0].body!), { tid: '86c1x2a' })
+    await assert.rejects(tracker.startTimeEntry('9001234', ' '), (e: unknown) => e instanceof PluginError && e.code === 'invalid_input')
+    assert.equal(calls.length, 1)
+  })
+
+  test('stopTimeEntry POSTs an empty JSON object and requires an entry in the answer', async () => {
+    const stopped = { ...running, data: { ...running.data, end: '1790000060000', duration: 60_000 } }
+    const { tracker, calls } = setup([{ status: 200, body: stopped }])
+    const entry = await tracker.stopTimeEntry('9001234')
+    assert.equal(entry.durationMs, 60_000)
+    assert.equal(calls[0].url, `${BASE}/team/9001234/time_entries/stop`)
+    assert.equal(calls[0].body, '{}')
+    assert.equal(calls[0].headers?.['Content-Type'], 'application/json')
+
+    const empty = setup([{ status: 200, body: { data: null } }])
+    await assert.rejects(empty.tracker.stopTimeEntry('9001234'), (e: unknown) => e instanceof PluginError && e.code === 'not_found')
+  })
+
+  test('listTimeEntries scopes the live request to the authenticated assignee', async () => {
+    const { tracker, calls } = setup([{ status: 200, body: { data: [], last_page: true } }])
+    const result = await tracker.listTimeEntries('9001234', '86c1x2a', {
+      userId: '183',
+      from: 1790000000000,
+      to: 1791000000000,
+      page: 0
+    })
+    assert.deepEqual(result, { entries: [], page: 0, lastPage: true })
+    assert.equal(
+      calls[0].url,
+      `${BASE}/team/9001234/time_entries?task_id=86c1x2a&assignee=183&start_date=1790000000000&end_date=1791000000000&page=0`
+    )
   })
 })

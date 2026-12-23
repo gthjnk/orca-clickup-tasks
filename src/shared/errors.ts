@@ -20,6 +20,8 @@ export type ErrorCode =
   | 'secrets_unavailable'
   /** An Orca host call failed (for example the worker was restarting). */
   | 'orca_failed'
+  /** A panel request reached Orca's hard answer timeout; the worker action may still finish. */
+  | 'timeout'
   /** ClickUp refused a write for lack of permission (ACCESS_*, 403, non-OAUTH 401). */
   | 'forbidden'
   /** The task changed since the panel last saw it; the write was not sent. */
@@ -52,6 +54,7 @@ const CODES: readonly ErrorCode[] = [
   'invalid_input',
   'secrets_unavailable',
   'orca_failed',
+  'timeout',
   'forbidden',
   'conflict'
 ]

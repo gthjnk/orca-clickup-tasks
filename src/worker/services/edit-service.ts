@@ -5,13 +5,14 @@ import type {
   ChecklistAction,
   CommentInput,
   Person,
+  TaskCreateInput,
   TaskDetail,
   TaskPatch
 } from '../../shared/model'
 import type { Clock, PanelPoster } from '../ports'
 import type { CacheStore } from '../stores/cache-store'
 import type { AuthService } from './auth-service'
-import type { TaskService } from './task-service'
+import { toSummary, type TaskService } from './task-service'
 
 export interface EditServiceDeps {
   auth: AuthService
@@ -53,6 +54,15 @@ export class EditService {
     options: { expectedUpdatedAt?: number; answerTaskId?: string } = {}
   ): Promise<TaskDetail> {
     const tracker = await this.deps.auth.tracker()
+    if (patch.customFields && Object.keys(patch.customFields).length > 0) {
+      const current = await this.deps.tasks.get(taskId)
+      for (const [id, value] of Object.entries(patch.customFields)) {
+        const field = (current.editableCustomFields ?? []).find((f) => f.id === id) ?? (current.customFieldDefinitions ?? []).find((f) => f.id === id)
+        if (!field) throw new PluginError('invalid_input', `Unknown custom field "${id}".`)
+        if (field.readOnly) throw new PluginError('forbidden', `Custom field "${field.name}" is read-only.`)
+        validateCustomValue(field.type, value, field.options)
+      }
+    }
     if (options.expectedUpdatedAt !== undefined) {
       const current = await this.deps.tasks.get(taskId)
       if (current.updatedAt !== options.expectedUpdatedAt) {
@@ -83,6 +93,24 @@ export class EditService {
     if (!parent.list.id) throw new PluginError('invalid_input', 'This task has no List to hold a subtask.')
     await tracker.createSubtask(parent.list.id, taskId, name)
     return this.refreshed(taskId)
+  }
+
+  /** Creates a top-level task in a Browse List. Assigned-to-me creations enter the cached My Tasks list. */
+  async createTask(listId: string, input: TaskCreateInput): Promise<TaskDetail> {
+    const { tracker, userId } = await this.deps.auth.session()
+    if (input.customFields && Object.keys(input.customFields).length > 0) {
+      const definitions = await tracker.listCustomFields(listId)
+      for (const [id, value] of Object.entries(input.customFields)) {
+        const field = definitions.find((candidate) => candidate.id === id)
+        if (!field) throw new PluginError('invalid_input', `Unknown custom field "${id}".`)
+        if (field.readOnly) throw new PluginError('forbidden', `Custom field "${field.name}" is read-only.`)
+        validateCustomValue(field.type, value, field.options)
+      }
+    }
+    const created = await tracker.createTask(listId, input)
+    if (created.assignees.some((person) => person.id === userId)) await this.deps.cache.upsertTask(toSummary(created))
+    this.deps.post('tasks.changed', { fetchedAt: this.deps.clock() })
+    return created
   }
 
   /** Members of the selected Workspace, cached for the picker window. */
@@ -136,5 +164,20 @@ export class EditService {
     const tracker = await this.deps.auth.tracker()
     await tracker.deleteComment(commentId)
     return { ok: true as const }
+  }
+}
+
+function validateCustomValue(type: string, value: unknown, options: { id: string }[]): void {
+  const fail = () => { throw new PluginError('invalid_input', `Invalid value for custom field type ${type}.`) }
+  if (value === null) return
+  switch (type) {
+    case 'text': case 'short_text': case 'url': if (typeof value !== 'string') fail(); break
+    case 'number': case 'currency': if (typeof value !== 'number' || !Number.isFinite(value)) fail(); break
+    case 'checkbox': if (typeof value !== 'boolean') fail(); break
+    case 'date': if (!((typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'object' && value !== null && typeof (value as { at?: unknown }).at === 'number'))) fail(); break
+    case 'drop_down': if (typeof value !== 'string' || !options.some((o) => o.id === value)) fail(); break
+    case 'labels': if (!Array.isArray(value) || !value.every((v) => typeof v === 'string' && options.some((o) => o.id === v))) fail(); break
+    case 'people': if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) fail(); break
+    default: throw new PluginError('invalid_input', `Unsupported custom field type ${type}.`)
   }
 }
