@@ -6,6 +6,7 @@ import type { Result } from '../shared/errors'
 import type { TaskDetail, TaskSearchResult, TaskSummary } from '../shared/model'
 import { EMPTY_FILTER, normalizeFilter, normalizePresets, type TaskFilter, type TaskPreset } from '../shared/task-filter'
 import * as s from './state'
+import { clearRemoteSearch, loadCustomFields, loadTimeEntries, loadWorkspaceLifecycle, syncPaginationFromResult } from './v03-actions'
 
 type Name = keyof PluginRequests
 type Value<K extends Name> = PluginRequests[K] extends { output: Result<infer T> } ? T : never
@@ -113,6 +114,7 @@ export async function disconnect(): Promise<void> {
   set(s.auth, state)
   set(s.tasks, null)
   set(s.screen, { name: 'list' })
+  clearRemoteSearch()
   resetBrowse()
   resetTaskIntegrations()
 }
@@ -145,6 +147,7 @@ export async function loadTasks(refresh: boolean): Promise<void> {
   try {
     const result = await call('tasks.list', { refresh })
     set(s.tasks, result)
+    syncPaginationFromResult(result)
     set(s.tasksError, null)
     void loadOrcaLinks(result.tasks.slice(0, 100).map((t) => t.id))
     if (result.stale && !refresh) await loadTasks(true)
@@ -197,6 +200,9 @@ export async function openTask(taskId: string, backTo: string | null = null, ini
   void loadOrcaLinks([taskId], { includeAgents: true })
   void loadOrcaSettings()
   void loadComments(taskId, false)
+  void loadCustomFields(taskId)
+  void loadTimeEntries(taskId, true)
+  void loadWorkspaceLifecycle(taskId)
   try {
     const task = initialTask?.id === taskId ? initialTask : await call('tasks.get', { taskId })
     const statuses = await call('tasks.statuses', { listId: task.list.id })
@@ -288,6 +294,9 @@ export async function reloadTask(): Promise<void> {
   void loadTimer(taskId)
   void loadOrcaLinks([taskId], { refresh: true, includeAgents: true })
   void loadComments(taskId, false)
+  void loadCustomFields(taskId)
+  void loadTimeEntries(taskId, true)
+  void loadWorkspaceLifecycle(taskId)
   try {
     const task = await call('tasks.get', { taskId })
     const statuses = await call('tasks.statuses', { listId: task.list.id })

@@ -32,6 +32,8 @@ export function taskDetail(overrides: Partial<TaskDetail> = {}): TaskDetail {
     timeSpentMs: null,
     attachments: [],
     customFields: [],
+    editableCustomFields: [],
+    customFieldDefinitions: [],
     ...overrides
   }
 }
@@ -83,6 +85,8 @@ export class FakeTracker implements TaskTracker {
   async listMyTasks(teamId: string, userId: string) { this.record('listMyTasks', [teamId, userId]); return this.tasks }
   async getTask(taskId: string) { this.record('getTask', [taskId]); return this.detail }
   async listStatuses(listId: string) { this.record('listStatuses', [listId]); return this.statuses }
+  async listCustomFields(teamId: string) { this.record('listCustomFields', [teamId]); return [] }
+  async createTask(listId: string, name: string, customFields?: Record<string, unknown>) { this.record('createTask', [listId, name, customFields]); return 'new1' }
   async setStatus(taskId: string, status: string) { this.record('setStatus', [taskId, status]) }
   async updateTask(taskId: string, patch: TaskPatch) { this.record('updateTask', [taskId, patch]) }
   async addTag(taskId: string, name: string) { this.record('addTag', [taskId, name]) }
@@ -113,6 +117,10 @@ export class FakeTracker implements TaskTracker {
     this.runningTimeEntry = null
     return this.stoppedTimeEntry
   }
+  async listTimeEntries(teamId: string, taskId: string, options: { from?: number; to?: number; page: number }) { this.record('listTimeEntries', [teamId, taskId, options]); return { entries: [], page: options.page, lastPage: true } }
+  async createTimeEntry(teamId: string, input: { taskId: string; start: number; durationMs: number; description: string }) { this.record('createTimeEntry', [teamId, input]); return { id: 'manual1', taskId: input.taskId, taskName: this.detail.name, startedAt: input.start, durationMs: input.durationMs, description: input.description } }
+  async updateTimeEntry(teamId: string, entryId: string, input: { taskId: string; start?: number; durationMs?: number; description?: string }) { this.record('updateTimeEntry', [teamId, entryId, input]); return { id: entryId, taskId: input.taskId, taskName: this.detail.name, startedAt: input.start ?? 1000, durationMs: input.durationMs ?? 60000, description: input.description ?? null } }
+  async deleteTimeEntry(teamId: string, entryId: string) { this.record('deleteTimeEntry', [teamId, entryId]) }
   async addComment(taskId: string, comment: CommentInput) { this.record('addComment', [taskId, comment]) }
   async replyComment(commentId: string, comment: CommentInput) { this.record('replyComment', [commentId, comment]) }
   async editComment(commentId: string, edit: { text?: string; assigneeId?: string | null; resolved?: boolean }) {

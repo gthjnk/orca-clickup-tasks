@@ -9,7 +9,10 @@ import type {
   OrcaWorkspaceLink,
   OrcaWorkspaceLinkState,
   OrcaWorkspaceRow,
-  TaskDetail
+  TaskDetail,
+  WorkspaceLifecycleAction,
+  WorkspaceLifecycleActionResult,
+  WorkspaceLifecycleState
 } from '../../shared/model'
 import { agentPromptFor, capAgentPrompt, capWorkspaceName, workspaceNameFor } from '../../shared/orca-prompt'
 import type { Clock, OrcaHost, PanelPoster } from '../ports'
@@ -22,6 +25,7 @@ export interface OrcaServiceDeps {
   prefs: PrefsStore
   links: LinkStore
   tasks: TaskService
+  clipboard?: { write(text: string): Promise<boolean> }
   post: PanelPoster
   clock: Clock
   redactSecrets?: (text: string) => Promise<string>
@@ -401,6 +405,59 @@ export class OrcaService {
     const taskIds = await this.deps.links.removeWorkspace(workspaceId)
     for (const taskId of taskIds) this.deps.post('orca.changed', { taskId })
     return { ok: true as const }
+  }
+
+  async lifecycle(taskId: string): Promise<WorkspaceLifecycleState> {
+    if (!taskId) throw new PluginError('invalid_input', 'No task id.')
+    const states = await this.links([taskId], true)
+    return {
+      taskId,
+      links: states[taskId] ?? [],
+      supported: { ...(this.deps.host.supportsLifecycle?.() ?? { resume: false, stop: false }), open: true, copyBranch: true, copyPath: true, forget: true }
+    }
+  }
+
+  private readonly lifecycleActions = new Map<string, Promise<WorkspaceLifecycleActionResult>>()
+
+  async action(taskId: string, action: WorkspaceLifecycleAction): Promise<WorkspaceLifecycleActionResult> {
+    if (!taskId) throw new PluginError('invalid_input', 'No task id.')
+    const key = `${taskId}\0${action}`
+    const existing = this.lifecycleActions.get(key)
+    if (existing) return existing
+    const run = this.actionInner(taskId, action).finally(() => {
+      if (this.lifecycleActions.get(key) === run) this.lifecycleActions.delete(key)
+    })
+    this.lifecycleActions.set(key, run)
+    return run
+  }
+
+  private async actionInner(taskId: string, action: WorkspaceLifecycleAction): Promise<WorkspaceLifecycleActionResult> {
+    const state = await this.lifecycle(taskId)
+    const link = state.links.find((row) => row.exists !== false)
+    if (!link && action !== 'forget') throw new PluginError('not_found', 'No active linked workspace for this task.')
+    const id = link?.workspaceListId ?? link?.workspaceId
+    if (action === 'open') {
+      await this.open(id!)
+    } else if (action === 'resume') {
+      if (!state.supported.resume) throw new PluginError('invalid_input', 'This Orca host cannot resume agents.')
+      if (link?.agents.some((agent) => agent.state === 'working')) return { ok: true, state }
+      if (!this.deps.host.resumeAgent) throw new PluginError('invalid_input', 'This Orca host cannot resume agents.')
+      await this.deps.host.resumeAgent(id!)
+    } else if (action === 'stop') {
+      if (!state.supported.stop) throw new PluginError('invalid_input', 'This Orca host cannot stop agents.')
+      if (link && link.agents.length > 0 && !link.agents.some((agent) => agent.state === 'working')) return { ok: true, state }
+      if (!this.deps.host.stopAgent) throw new PluginError('invalid_input', 'This Orca host cannot stop agents.')
+      await this.deps.host.stopAgent(id!)
+    } else if (action === 'copyBranch') {
+      if (!link?.branch) throw new PluginError('not_found', 'No branch is available for this workspace.')
+      if (!this.deps.clipboard || !(await this.deps.clipboard.write(link.branch))) throw new PluginError('orca_failed', 'Could not copy the branch.')
+    } else if (action === 'copyPath') {
+      if (!link?.path) throw new PluginError('not_found', 'No path is available for this workspace.')
+      if (!this.deps.clipboard || !(await this.deps.clipboard.write(link.path))) throw new PluginError('orca_failed', 'Could not copy the path.')
+    } else if (action === 'forget') {
+      if (link) await this.unlink(link.workspaceId)
+    }
+    return { ok: true, state: await this.lifecycle(taskId) }
   }
 
   /** Orca workspace/agent event hook: if it names a linked workspace, ask open panels to refresh. */

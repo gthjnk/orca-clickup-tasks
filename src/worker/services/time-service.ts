@@ -1,6 +1,6 @@
 // ClickUp time tracking use cases. No polling: the panel asks when a detail opens or after a write.
 import { PluginError } from '../../shared/errors'
-import type { TimeEntryRef } from '../../shared/model'
+import type { TimeEntriesPage, TimeEntryHistory, TimeEntryRef } from '../../shared/model'
 import type { AuthService } from './auth-service'
 
 export interface TimeServiceDeps {
@@ -56,8 +56,48 @@ export class TimeService {
     })
   }
 
+  async entries(taskId: string, options: { from?: number; to?: number; page?: number } = {}): Promise<TimeEntriesPage> {
+    if (!taskId) throw new PluginError('invalid_input', 'No task id.')
+    if (options.from !== undefined && (!Number.isFinite(options.from) || options.from < 0)) throw new PluginError('invalid_input', 'from must be epoch milliseconds.')
+    if (options.to !== undefined && (!Number.isFinite(options.to) || options.to < 0)) throw new PluginError('invalid_input', 'to must be epoch milliseconds.')
+    if (options.from !== undefined && options.to !== undefined && options.from > options.to) throw new PluginError('invalid_input', 'from must be before to.')
+    const page = options.page ?? 0
+    if (!Number.isInteger(page) || page < 0 || page > 1000) throw new PluginError('invalid_input', 'Bad time-entry page.')
+    return this.deps.auth.session().then(({ tracker, teamId }) => tracker.listTimeEntries(teamId, taskId, { ...options, page }))
+  }
+
+  async create(input: { taskId: string; start: number; durationMs: number; description: string }): Promise<TimeEntryHistory> {
+    validateEntry(input.taskId, input.start, input.durationMs, input.description)
+    const { tracker, teamId } = await this.deps.auth.session()
+    return tracker.createTimeEntry(teamId, input)
+  }
+
+  async update(entryId: string, input: { taskId: string; start?: number; durationMs?: number; description?: string }): Promise<TimeEntryHistory> {
+    if (!entryId) throw new PluginError('invalid_input', 'No time-entry id.')
+    if (!input.taskId) throw new PluginError('invalid_input', 'No task id.')
+    if (input.start !== undefined && (!Number.isFinite(input.start) || input.start < 0)) throw new PluginError('invalid_input', 'Start must be epoch milliseconds.')
+    if (input.durationMs !== undefined && (!Number.isInteger(input.durationMs) || input.durationMs <= 0)) throw new PluginError('invalid_input', 'Duration must be positive whole milliseconds.')
+    if (input.description !== undefined && input.description.length > 4000) throw new PluginError('invalid_input', 'Description is too long.')
+    const { tracker, teamId } = await this.deps.auth.session()
+    return tracker.updateTimeEntry(teamId, entryId, input)
+  }
+
+  async delete(entryId: string, taskId: string): Promise<{ ok: true }> {
+    if (!entryId || !taskId) throw new PluginError('invalid_input', 'Time-entry and task ids are required.')
+    const { tracker, teamId } = await this.deps.auth.session()
+    await tracker.deleteTimeEntry(teamId, entryId)
+    return { ok: true }
+  }
+
   private async readCurrent(): Promise<TimeEntryRef | null> {
     const { tracker, teamId } = await this.deps.auth.session()
     return tracker.getRunningTimeEntry(teamId)
   }
+}
+
+function validateEntry(taskId: string, start: number, durationMs: number, description: string): void {
+  if (!taskId) throw new PluginError('invalid_input', 'No task id.')
+  if (!Number.isFinite(start) || start < 0) throw new PluginError('invalid_input', 'Start must be epoch milliseconds.')
+  if (!Number.isInteger(durationMs) || durationMs <= 0) throw new PluginError('invalid_input', 'Duration must be positive whole milliseconds.')
+  if (typeof description !== 'string' || description.length > 4000) throw new PluginError('invalid_input', 'Description is too long.')
 }

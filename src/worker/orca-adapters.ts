@@ -86,6 +86,10 @@ export function orcaHost(orca: OrcaWorkerApi): OrcaHost {
         state: a.state,
         stateStartedAt: a.stateStartedAt
       }))
+    },
+    supportsLifecycle() {
+      // Orca Host API 1.10 exposes per-workspace agent reads, but no stable stop/resume mutation methods.
+      return { resume: false, stop: false }
     }
   }
 }

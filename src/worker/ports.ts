@@ -51,4 +51,7 @@ export interface OrcaHost {
   openWorkspace(workspaceId: string): Promise<void>
   /** Agents of one workspace, or null when this Orca is too old to scope agents.list by workspace. */
   listAgents(workspaceId: string): Promise<OrcaAgentStatus[] | null>
+  resumeAgent?(workspaceId: string): Promise<void>
+  stopAgent?(workspaceId: string): Promise<void>
+  supportsLifecycle?(): { resume: boolean; stop: boolean }
 }

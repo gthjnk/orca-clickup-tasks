@@ -66,7 +66,14 @@ export class TaskService {
     if (page > 0 || append) return this.loadMore(teamId, page, refresh)
     if (!refresh) {
       const cached = await this.deps.cache.readTasks(teamId)
-      if (cached) return { ...cached, stale: this.deps.clock() - cached.fetchedAt > this.staleAfterMs, truncated: false, loadedPages: 1, loadedTaskCount: cached.tasks.length, nextPage: null }
+      if (cached) {
+        const truncated = cached.tasks.length >= 500
+        const loadedPages = Math.max(1, Math.ceil(cached.tasks.length / 100))
+        if (truncated && !this.myTaskPages.has(teamId)) {
+          this.myTaskPages.set(teamId, { tasks: [...cached.tasks], nextPage: loadedPages, truncated: true, loadedPages })
+        }
+        return { ...cached, stale: this.deps.clock() - cached.fetchedAt > this.staleAfterMs, truncated, loadedPages, loadedTaskCount: cached.tasks.length, nextPage: truncated ? loadedPages : null }
+      }
     }
     if (refresh) this.myTaskPages.delete(teamId)
     this.inFlight ??= this.fetchList().finally(() => { this.inFlight = null })

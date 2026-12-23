@@ -27,6 +27,21 @@ async function rejects(work: Promise<unknown>, code: string) {
 }
 
 describe('TimeService', () => {
+  test('manual entry validation rejects invalid duration before ClickUp', async () => {
+    const w = world()
+    await w.auth.connect('pk_1')
+    await assert.rejects(w.time.create({ taskId: 't1', start: 1, durationMs: 0, description: '' }), (e: unknown) => e instanceof PluginError && e.code === 'invalid_input')
+    assert.equal(w.tracker.count('createTimeEntry'), 0)
+  })
+
+  test('manual entries map through the tracker and delete is explicit', async () => {
+    const w = world()
+    await w.auth.connect('pk_1')
+    const entry = await w.time.create({ taskId: 't1', start: 1, durationMs: 1000, description: 'retro' })
+    assert.equal(entry.id, 'manual1')
+    await w.time.delete('manual1', 't1')
+    assert.equal(w.tracker.count('deleteTimeEntry'), 1)
+  })
   test('current requires a session and concurrent reads share one ClickUp call', async () => {
     await rejects(world().time.current(), 'not_connected')
     const w = world()

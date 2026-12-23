@@ -14,8 +14,11 @@ import type {
   TaskComment,
   TaskCreateInput,
   TimeEntryRef,
+  TimeEntriesPage,
+  TimeEntryHistory,
   TaskDetail,
   TaskPatch,
+  CustomField,
   TaskSummary,
   Team,
   TaskSearchResult
@@ -48,6 +51,7 @@ export interface TaskTracker {
   listReplies(commentId: string): Promise<TaskComment[]>
   /** The statuses of a List, ordered by `order`. */
   listStatuses(listId: string): Promise<StatusOption[]>
+  listCustomFields(listId: string): Promise<CustomField[]>
   setStatus(taskId: string, status: string): Promise<void>
 
   /** Writes the given fields of a task (PUT /task/{id}); only the patch's keys are sent. */
@@ -73,6 +77,10 @@ export interface TaskTracker {
   startTimeEntry(teamId: string, taskId: string): Promise<TimeEntryRef>
   /** Stops the authenticated user's running timer; answers the completed entry. */
   stopTimeEntry(teamId: string): Promise<TimeEntryRef>
+  listTimeEntries(teamId: string, taskId: string, options: { from?: number; to?: number; page: number }): Promise<TimeEntriesPage>
+  createTimeEntry(teamId: string, input: { taskId: string; start: number; durationMs: number; description: string }): Promise<TimeEntryHistory>
+  updateTimeEntry(teamId: string, entryId: string, input: { taskId: string; start?: number; durationMs?: number; description?: string }): Promise<TimeEntryHistory>
+  deleteTimeEntry(teamId: string, entryId: string): Promise<void>
 
   addComment(taskId: string, comment: CommentInput): Promise<void>
   replyComment(commentId: string, comment: CommentInput): Promise<void>

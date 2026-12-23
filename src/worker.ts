@@ -40,6 +40,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     prefs,
     links,
     tasks,
+    clipboard: systemClipboard(),
     post,
     clock,
     redactSecrets: (text) => auth.redactToken(text),

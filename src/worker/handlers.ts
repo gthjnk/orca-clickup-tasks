@@ -18,7 +18,7 @@ import type { AuthService } from './services/auth-service'
 import type { OrcaService } from './services/orca-service'
 import type { TimeService } from './services/time-service'
 import type { EditService } from './services/edit-service'
-import type { TaskService } from './services/task-service'
+import { toSummary, type TaskService } from './services/task-service'
 
 export interface Services {
   auth: AuthService
@@ -135,6 +135,23 @@ function memberDelta(value: unknown, field: string): { add: string[]; remove: st
   return { add: idList(v.add, `${field}.add`), remove: idList(v.remove, `${field}.remove`) }
 }
 
+function customFieldValues(value: unknown): Record<string, string | number | boolean | null | string[]> | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new PluginError('invalid_input', 'customFields must be an object.')
+  const out: Record<string, string | number | boolean | null | string[]> = {}
+  for (const [id, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!id.trim()) throw new PluginError('invalid_input', 'Custom field id is required.')
+    if (raw === null || typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean') out[id] = raw
+    else if (Array.isArray(raw) && raw.every((v) => typeof v === 'string')) out[id] = raw
+    else if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+      const date = raw as { at?: unknown; hasTime?: unknown }
+      if (typeof date.at !== 'number' || !Number.isFinite(date.at) || typeof date.hasTime !== 'boolean') throw new PluginError('invalid_input', `Invalid value for custom field ${id}.`)
+      out[id] = { at: date.at, hasTime: date.hasTime }
+    } else throw new PluginError('invalid_input', `Invalid value for custom field ${id}.`)
+  }
+  return out
+}
+
 /** A TaskPatch from the panel, strictly validated; an unknown key refuses the whole patch. */
 export function parseTaskPatch(value: unknown): TaskPatch {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -176,6 +193,9 @@ export function parseTaskPatch(value: unknown): TaskPatch {
         break
       case 'parentId':
         patch.parentId = requireString(v.parentId, 'Parent')
+        break
+      case 'customFields':
+        patch.customFields = customFieldValues(v.customFields)
         break
       default:
         throw new PluginError('invalid_input', `Unknown patch key "${key}".`)
@@ -276,6 +296,9 @@ export function parseTaskCreateInput(value: unknown): TaskCreateInput {
         input.assignees = ids
         break
       }
+      case 'customFields':
+        input.customFields = customFieldValues(v.customFields)
+        break
       default:
         throw new PluginError('invalid_input', `Unknown new-task key "${key}".`)
     }
@@ -345,6 +368,57 @@ function optionalEpochMs(value: unknown, field: string): number | undefined {
   return value
 }
 
+function requiredEpochMs(value: unknown, field: string): number {
+  const parsed = optionalEpochMs(value, field)
+  if (parsed === undefined) throw new PluginError('invalid_input', `Missing ${field}.`)
+  return parsed
+}
+
+function requiredDuration(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) throw new PluginError('invalid_input', 'Duration must be positive whole milliseconds.')
+  return value
+}
+
+function requiredDescription(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 4000) throw new PluginError('invalid_input', 'Description must be text up to 4000 characters.')
+  return value
+}
+
+function rejectUnknown(value: unknown, allowed: readonly string[], label: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new PluginError('invalid_input', `${label} must be an object.`)
+  const record = value as Record<string, unknown>
+  for (const key of Object.keys(record)) if (!allowed.includes(key)) throw new PluginError('invalid_input', `Unknown ${label} key "${key}".`)
+  return record
+}
+
+function customFieldState(task: import('../shared/model').TaskDetail): unknown[] {
+  const definitions = task.customFieldDefinitions ?? task.editableCustomFields ?? []
+  const values = new Map((task.editableCustomFields ?? []).map((field) => [field.id, field]))
+  return definitions.map((field) => ({
+    definition: {
+      id: field.id,
+      name: field.name,
+      type: field.type === 'people' ? 'users' : ['text', 'short_text', 'number', 'currency', 'drop_down', 'labels', 'date', 'checkbox', 'url'].includes(field.type) ? field.type : 'unsupported',
+      readOnly: field.readOnly,
+      reason: field.readOnly ? 'This field is read-only or unsupported.' : null,
+      options: field.options
+    },
+    value: values.get(field.id)?.value ?? null,
+    schemaWarning: null
+  }))
+}
+
+function parseBulkAction(value: unknown): { kind: string; value?: unknown; mode?: unknown; userId?: unknown; name?: unknown } {
+  const v = rejectUnknown(value, ['kind', 'value', 'mode', 'userId', 'name'], 'bulk action')
+  if (typeof v.kind !== 'string' || !['status', 'priority', 'assignee', 'watcher', 'tag', 'dueDate'].includes(v.kind)) throw new PluginError('invalid_input', 'Unknown bulk action.')
+  if (v.kind === 'status' && typeof v.value !== 'string') throw new PluginError('invalid_input', 'Bulk status must be text.')
+  if (v.kind === 'priority' && v.value !== null && (typeof v.value !== 'string' || !PRIORITIES.includes(v.value))) throw new PluginError('invalid_input', 'Bad bulk priority.')
+  if ((v.kind === 'assignee' || v.kind === 'watcher') && (v.mode !== 'add' && v.mode !== 'remove' || typeof v.userId !== 'string' || v.userId.trim() === '')) throw new PluginError('invalid_input', 'Bulk member action is malformed.')
+  if (v.kind === 'tag' && (v.mode !== 'add' && v.mode !== 'remove' || typeof v.name !== 'string' || v.name.trim() === '')) throw new PluginError('invalid_input', 'Bulk tag action is malformed.')
+  if (v.kind === 'dueDate') v.value = optionalDate(v.value, 'Due date') ?? null
+  return v
+}
+
 export function registerHandlers(orca: OrcaWorkerApi, s: Services): void {
   const r = <T>(name: string, work: () => Promise<T>) => respond(s.log, name, work, () => s.auth.invalidate())
   const handle = orca.panels.handle.bind(orca.panels)
@@ -395,9 +469,58 @@ export function registerHandlers(orca: OrcaWorkerApi, s: Services): void {
     )
   )
 
+  handle('customFields.list', (input) => r('customFields.list', async () => {
+    const task = await s.tasks.get(requireString(input?.taskId, 'taskId'))
+    return customFieldState(task)
+  }))
+  handle('customFields.set', (input) => r('customFields.set', async () => {
+    const v = rejectUnknown(input, ['taskId', 'fieldId', 'value', 'expectedUpdatedAt'], 'custom field')
+    const taskId = requireString(v.taskId, 'taskId')
+    const fieldId = requireString(v.fieldId, 'fieldId')
+    const values = customFieldValues({ [fieldId]: v.value })
+    return s.edit.patch(taskId, { customFields: values }, { expectedUpdatedAt: optionalEpochMs(v.expectedUpdatedAt, 'expectedUpdatedAt') })
+  }))
+  handle('tasks.bulkPatch', (input) => r('tasks.bulkPatch', async () => {
+    const v = rejectUnknown(input, ['taskIds', 'action'], 'bulk patch')
+    const ids = idList(v.taskIds, 'taskIds')
+    if (ids.length === 0 || ids.length > 100) throw new PluginError('invalid_input', 'Select between 1 and 100 tasks.')
+    const action = parseBulkAction(v.action)
+    const results: unknown[] = []
+    for (const taskId of ids) {
+      try {
+        let task
+        if (action.kind === 'tag') {
+          task = await s.edit.tag(taskId, action.name as string, action.mode as 'add' | 'remove')
+        } else if (action.kind === 'assignee' || action.kind === 'watcher') {
+          const key = action.kind === 'assignee' ? 'assignees' : 'watchers'
+          task = await s.edit.patch(taskId, { [key]: { add: action.mode === 'add' ? [action.userId as string] : [], remove: action.mode === 'remove' ? [action.userId as string] : [] } })
+        } else if (action.kind === 'status') task = await s.edit.patch(taskId, { status: action.value as string })
+        else if (action.kind === 'priority') task = await s.edit.patch(taskId, { priority: action.value as import('../shared/model').Priority | null })
+        else task = await s.edit.patch(taskId, { dueDate: action.value as import('../shared/model').DateValue | null })
+        results.push({ taskId, ok: true, task: toSummary(task) })
+      } catch (error) {
+        const shape = toErrorShape(error)
+        results.push({ taskId, ok: false, error: { code: shape.code, message: shape.message } })
+      }
+    }
+    return { results }
+  }))
+
   handle('time.current', () => r('time.current', () => s.time.current()))
   handle('time.start', (input) => r('time.start', () => s.time.start(requireString(input?.taskId, 'taskId'))))
   handle('time.stop', () => r('time.stop', () => s.time.stop()))
+  handle('time.entries', (input) => r('time.entries', () => { const v = rejectUnknown(input, ['taskId', 'from', 'to', 'page'], 'time.entries'); return s.time.entries(requireString(v.taskId, 'taskId'), {
+    ...(v.from === undefined ? {} : { from: optionalEpochMs(v.from, 'from') }),
+    ...(v.to === undefined ? {} : { to: optionalEpochMs(v.to, 'to') }),
+    ...(v.page === undefined ? {} : { page: requirePage(v.page) })
+  }) }))
+  handle('time.create', (input) => r('time.create', () => { const v = rejectUnknown(input, ['taskId', 'start', 'durationMs', 'description'], 'time.create'); return s.time.create({
+    taskId: requireString(v.taskId, 'taskId'), start: requiredEpochMs(v.start, 'start'), durationMs: requiredDuration(v.durationMs), description: requiredDescription(v.description)
+  }) }))
+  handle('time.update', (input) => r('time.update', () => { const v = rejectUnknown(input, ['entryId', 'taskId', 'start', 'durationMs', 'description'], 'time.update'); return s.time.update(requireString(v.entryId, 'entryId'), {
+    taskId: requireString(v.taskId, 'taskId'), ...(v.start === undefined ? {} : { start: optionalEpochMs(v.start, 'start') }), ...(v.durationMs === undefined ? {} : { durationMs: requiredDuration(v.durationMs) }), ...(v.description === undefined ? {} : { description: requiredDescription(v.description) })
+  }) }))
+  handle('time.delete', (input) => r('time.delete', () => { const v = rejectUnknown(input, ['entryId', 'taskId'], 'time.delete'); return s.time.delete(requireString(v.entryId, 'entryId'), requireString(v.taskId, 'taskId')) }))
 
   handle('orca.settings', () => r('orca.settings', () => s.orca.settings()))
   handle('orca.saveSettings', (input) => r('orca.saveSettings', () => s.orca.saveSettings(parseOrcaSettingsInput(input))))
@@ -417,6 +540,13 @@ export function registerHandlers(orca: OrcaWorkerApi, s: Services): void {
   )
   handle('orca.open', (input) => r('orca.open', () => s.orca.open(requireString(input?.workspaceId, 'workspaceId'))))
   handle('orca.unlink', (input) => r('orca.unlink', () => s.orca.unlink(requireString(input?.workspaceId, 'workspaceId'))))
+  handle('workspace.lifecycle', (input) => r('workspace.lifecycle', () => s.orca.lifecycle(requireString(input?.taskId, 'taskId'))))
+  handle('workspace.action', (input) => r('workspace.action', () => {
+    const taskId = requireString(input?.taskId, 'taskId')
+    const action = input?.action
+    if (!['open', 'resume', 'stop', 'copyBranch', 'copyPath', 'forget'].includes(action)) throw new PluginError('invalid_input', 'Unknown workspace action.')
+    return s.orca.action(taskId, action as 'open' | 'resume' | 'stop' | 'copyBranch' | 'copyPath' | 'forget')
+  }))
 
   handle('tasks.patch', (input) =>
     r('tasks.patch', () =>

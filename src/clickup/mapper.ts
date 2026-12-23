@@ -16,7 +16,9 @@ import type {
   TaskDetail,
   TaskSummary,
   Team,
-  TimeEntryRef
+  CustomField,
+  TimeEntryRef,
+  TimeEntryHistory
 } from '../shared/model'
 import type {
   AttachmentDto,
@@ -259,7 +261,7 @@ function toTaskDto(raw: unknown): TaskDto | null {
       if (!isRecord(o)) continue
       options.push({ id: idOf(o.id), orderindex: numOf(o.orderindex), name: strOf(o.name) ?? strOf(o.label) })
     }
-    custom_fields.push({ id: fid, name, type, options, hidden: f.hide_from_guests === true, value: f.value })
+    custom_fields.push({ id: fid, name, type, options, hidden: f.hide_from_guests === true, value: f.value, read_only: f.read_only === true })
   }
 
   return {
@@ -431,6 +433,17 @@ function mapCustomField(field: CustomFieldDto): { name: string; value: string } 
   return { name: field.name, value: value.slice(0, MAX_CUSTOM_VALUE) }
 }
 
+export function mapCustomFieldModel(field: CustomFieldDto | import('./dto').CustomFieldDefinitionDto): CustomField {
+  return {
+    id: field.id,
+    name: field.name,
+    type: field.type,
+    value: 'value' in field ? field.value : null,
+    options: field.options.flatMap((o) => o.id !== null && o.name !== null ? [{ id: o.id, name: o.name, ...(o.orderindex === null ? {} : { orderindex: o.orderindex }) }] : []),
+    readOnly: 'read_only' in field ? field.read_only === true : false
+  }
+}
+
 /** Items in orderindex order, each parent followed by its children (orphans count as roots). */
 function flattenItems(items: ChecklistItemDto[]): ChecklistItem[] {
   const sorted = [...items].sort((a, b) => (a.orderindex ?? 0) - (b.orderindex ?? 0))
@@ -484,6 +497,8 @@ export function mapTaskDetail(dto: TaskDto): TaskDetail {
     timeSpentMs: msOrNull(dto.time_spent),
     attachments,
     customFields
+    , editableCustomFields: dto.custom_fields.map(mapCustomFieldModel)
+    , customFieldDefinitions: dto.custom_fields.map(mapCustomFieldModel)
   }
 }
 
@@ -504,7 +519,21 @@ function toTimeEntry(raw: unknown): TimeEntryRef | null {
     taskName: task ? strOf(task.name) : null,
     startedAt,
     durationMs,
-    description: description !== null && description !== '' ? description : null
+    description: description !== null && description !== '' ? description : null,
+    ...(typeof raw.editable === 'boolean' ? { editable: raw.editable } : typeof raw.can_edit === 'boolean' ? { editable: raw.can_edit } : {}),
+    ...(typeof raw.deletable === 'boolean' ? { deletable: raw.deletable } : typeof raw.can_delete === 'boolean' ? { deletable: raw.can_delete } : {})
+  }
+}
+
+export function mapTimeEntryHistory(entry: TimeEntryRef): TimeEntryHistory {
+  return {
+    id: entry.id,
+    taskId: entry.taskId ?? '',
+    start: entry.startedAt,
+    durationMs: Math.max(0, entry.durationMs),
+    description: entry.description ?? '',
+    editable: entry.editable === true,
+    deletable: entry.deletable === true
   }
 }
 
@@ -523,6 +552,16 @@ export function parseTimeEntry(json: unknown): TimeEntryRef | null {
   const entry = toTimeEntry(data)
   if (entry === null) throw malformed('time entry')
   return entry
+}
+
+export function parseTimeEntries(json: unknown): { entries: TimeEntryHistory[]; lastPage: boolean } {
+  if (!isRecord(json) || !Array.isArray(json.data)) throw malformed('time entries')
+  const entries: TimeEntryHistory[] = []
+  for (const raw of json.data) {
+    const entry = toTimeEntry(raw)
+    if (entry) entries.push(mapTimeEntryHistory(entry))
+  }
+  return { entries, lastPage: json.last_page === true || entries.length < 100 }
 }
 
 // ── Browse ────────────────────────────────────────────────────────────────

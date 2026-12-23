@@ -81,7 +81,18 @@ function ListTasks() {
       ) : (
         <TaskGroups groups={groups} showLocation={false} />
       )}
-      {page.error ? <Callout tone="warning">{api.messageFor(page.error)}</Callout> : null}
+      {page.error ? (
+        <Callout tone="warning" title="Could not load more tasks">
+          <Stack gap="xs">
+            <Text size="xs">{api.messageFor(page.error)}</Text>
+            <Row>
+              <Button size="sm" variant="outline" disabled={page.loading} onPress={() => void api.loadBrowsePage(false)}>
+                Retry load more
+              </Button>
+            </Row>
+          </Stack>
+        </Callout>
+      ) : null}
       {!page.lastPage ? (
         <Row>
           <Button variant="outline" size="sm" disabled={page.loading} onPress={() => void api.loadBrowsePage(false)}>

@@ -440,5 +440,84 @@ export default defineCheck({
       'tasks.statuses': { ok: true, value: json(checkStatuses) },
       'tasks.comments': { ok: true, value: { comments: json(checkComments), next: { start: 1, startId: 'c3' } } }
     } as never
+  },
+  // v0.3 F1: partial results state with Load more action.
+  partialTasks: {
+    ...connected,
+    requests: {
+      'tasks.list': {
+        ok: true,
+        value: {
+          tasks: tasksJson,
+          fetchedAt: now,
+          stale: false,
+          truncated: true,
+          loadedPages: 5,
+          loadedTaskCount: 6,
+          nextPage: 5
+        }
+      }
+    } as never
+  },
+  // v0.3 F7: saved views restored from plugin storage.
+  savedViews: {
+    ...connected,
+    persisted: {
+      plugin: {
+        savedViewsOpen: true,
+        taskGroupBy: 'priority',
+        savedViews: [
+          {
+            id: 'v1',
+            name: 'High priority focus',
+            filter: { query: '', listId: '', presets: [], priority: 'high', due: 'any', sort: 'due' },
+            groupBy: 'priority',
+            createdAt: now
+          }
+        ]
+      }
+    },
+    storage: { ...connected.storage, 'cache.tasks': { teamId: 't1', fetchedAt: now, tasks: tasksJson } }
+  },
+  // v0.3 F3/F4/F5: detail view with custom fields, time entries, and workspace lifecycle.
+  v03Detail: {
+    ...connected,
+    persisted: { plugin: { screen: { name: 'detail', taskId: checkDetail.id, backTo: null } } },
+    requests: {
+      'tasks.get': { ok: true, value: json(checkDetail) },
+      'tasks.statuses': { ok: true, value: json(checkStatuses) },
+      'tasks.comments': { ok: true, value: { comments: json(checkComments), next: null } },
+      'customFields.list': {
+        ok: true,
+        value: json([
+          { definition: { id: 'cf1', name: 'Feature flag', type: 'checkbox', readOnly: false }, value: true },
+          { definition: { id: 'cf2', name: 'Computed score', type: 'unsupported', readOnly: true, reason: 'Formula field.' }, value: '9' }
+        ])
+      },
+      'time.entries': {
+        ok: true,
+        value: json({ taskId: checkDetail.id, entries: [], page: 0, lastPage: true })
+      },
+      'workspace.lifecycle': {
+        ok: true,
+        value: json({
+          taskId: checkDetail.id,
+          linked: true,
+          workspaceId: 'ws-1',
+          workspaceName: 'billing-v2',
+          branch: 'feat/billing-v2',
+          path: '/tmp/ws',
+          agentStatus: 'running',
+          capabilities: {
+            open: { supported: true },
+            resume: { supported: true },
+            stop: { supported: true },
+            copyBranch: { supported: true },
+            copyPath: { supported: false, reason: 'Host API unavailable.' },
+            forget: { supported: true }
+          }
+        })
+      }
+    } as never
   }
 })

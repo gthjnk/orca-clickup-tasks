@@ -23,6 +23,10 @@ import type {
   TaskListResult,
   TaskPatch,
   TimeEntryRef,
+  TimeEntriesPage,
+  TimeEntryHistory,
+  WorkspaceLifecycleState,
+  WorkspaceLifecycleActionResult,
   TaskSearchResult,
   UpdateTaskRequest
 } from './shared/model'
@@ -53,6 +57,9 @@ declare module 'orca' {
 
     /** Creates a top-level task in a List and answers its fresh detail. */
     'tasks.create': { input: { listId: string; task: TaskCreateInput }; output: Result<TaskDetail> }
+    'customFields.list': { input: { taskId: string; listId?: string }; output: Result<unknown[]> }
+    'customFields.set': { input: { taskId: string; fieldId: string; value: unknown; expectedUpdatedAt?: number }; output: Result<TaskDetail> }
+    'tasks.bulkPatch': { input: { taskIds: string[]; action: unknown }; output: Result<{ results: unknown[] }> }
 
     /** The authenticated user's running ClickUp timer, or null. Read on detail load, never polled. */
     'time.current': { output: Result<TimeEntryRef | null> }
@@ -60,6 +67,10 @@ declare module 'orca' {
     'time.start': { input: { taskId: string }; output: Result<TimeEntryRef> }
     /** Stops the authenticated user's running timer and answers the completed entry. */
     'time.stop': { output: Result<TimeEntryRef> }
+    'time.entries': { input: { taskId: string; from?: number; to?: number; page?: number }; output: Result<TimeEntriesPage> }
+    'time.create': { input: { taskId: string; start: number; durationMs: number; description: string }; output: Result<TimeEntryHistory> }
+    'time.update': { input: { entryId: string; taskId: string; start?: number; durationMs?: number; description?: string }; output: Result<TimeEntryHistory> }
+    'time.delete': { input: { entryId: string; taskId: string }; output: Result<{ ok: true }> }
 
     /** Orca Git projects and the saved task-execution defaults. */
     'orca.settings': { output: Result<OrcaIntegrationSettings> }
@@ -76,6 +87,8 @@ declare module 'orca' {
     'orca.open': { input: { workspaceId: string }; output: Result<{ ok: true }> }
     /** Removes this plugin's link to a workspace without deleting or changing the workspace. */
     'orca.unlink': { input: { workspaceId: string }; output: Result<{ ok: true }> }
+    'workspace.lifecycle': { input: { taskId: string }; output: Result<WorkspaceLifecycleState> }
+    'workspace.action': { input: { taskId: string; action: 'open' | 'resume' | 'stop' | 'copyBranch' | 'copyPath' | 'forget' }; output: Result<WorkspaceLifecycleActionResult> }
 
     /**
      * Writes the given fields to the task, then answers its fresh TaskDetail (`answerTaskId`

@@ -96,7 +96,22 @@ export interface TaskDetail extends TaskSummary {
   attachments: Attachment[]
   /** Simple custom fields with a value, shown in the detail view. Untrusted text. */
   customFields: { name: string; value: string }[]
+  /** Editable custom fields with their schema and raw value. */
+  editableCustomFields?: CustomField[]
+  customFieldDefinitions?: CustomField[]
 }
+
+export type CustomFieldType = 'text' | 'number' | 'currency' | 'drop_down' | 'labels' | 'date' | 'checkbox' | 'people' | 'url'
+export interface CustomFieldOption { id: string; name: string; orderindex?: number }
+export interface CustomField {
+  id: string
+  name: string
+  type: CustomFieldType | string
+  value: unknown
+  options: CustomFieldOption[]
+  readOnly: boolean
+}
+export type CustomFieldValue = string | number | boolean | null | string[] | DateValue
 
 /** One task comment (newest first in a page). Untrusted text. */
 export interface TaskComment {
@@ -135,6 +150,7 @@ export interface TaskPatch {
   watchers?: { add: string[]; remove: string[] }
   /** Makes this task a subtask of that task. */
   parentId?: string
+  customFields?: Record<string, CustomFieldValue>
 }
 
 /** The fields the panel can lock after ClickUp refused a write ('forbidden'). */
@@ -276,6 +292,8 @@ export interface TaskCreateInput {
   dueDate?: DateValue | null
   /** ClickUp member ids to assign; the composer uses the connected user's id. */
   assignees?: string[]
+  /** Custom field values keyed by ClickUp field id. */
+  customFields?: Record<string, CustomFieldValue>
 }
 
 // ── ClickUp time tracking ─────────────────────────────────────────────────
@@ -290,7 +308,41 @@ export interface TimeEntryRef {
   /** Milliseconds; negative while running (ClickUp's wire convention), positive once stopped. */
   durationMs: number
   description: string | null
+  editable?: boolean
+  deletable?: boolean
 }
+
+export interface TimeEntryHistory {
+  id: string
+  taskId: string
+  start: number
+  durationMs: number
+  description: string
+  editable: boolean
+  deletable: boolean
+}
+
+export interface TimeEntriesPage {
+  entries: TimeEntryHistory[]
+  page: number
+  lastPage: boolean
+}
+
+export interface TimeEntryInput {
+  taskId: string
+  start: number
+  durationMs: number
+  description: string
+}
+
+export interface WorkspaceLifecycleState {
+  taskId: string
+  links: OrcaWorkspaceLinkState[]
+  supported: { resume: boolean; stop: boolean; open: boolean; copyBranch: boolean; copyPath: boolean; forget: boolean }
+}
+
+export type WorkspaceLifecycleAction = 'open' | 'resume' | 'stop' | 'copyBranch' | 'copyPath' | 'forget'
+export interface WorkspaceLifecycleActionResult { ok: true; state?: WorkspaceLifecycleState }
 
 // ── Orca execution integration ────────────────────────────────────────────
 
