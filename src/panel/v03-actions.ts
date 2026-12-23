@@ -62,6 +62,8 @@ export function syncPaginationFromResult(result: Parameters<typeof normalizeTask
 }
 
 let loadMoreInFlight = false
+let customFieldsGeneration = 0
+let timeEntriesGeneration = 0
 
 /** Requests the next page of My Tasks exactly once under concurrent presses. */
 export async function loadMoreMyTasks(): Promise<void> {
@@ -171,6 +173,7 @@ export async function runRemoteSearch(explicitQuery?: string): Promise<void> {
 // ── F3: Custom fields ──────────────────────────────────────────────────────
 
 export async function loadCustomFields(taskId: string, listId?: string): Promise<void> {
+  const generation = ++customFieldsGeneration
   set(v.customFieldsState, {
     taskId,
     items: [],
@@ -183,10 +186,10 @@ export async function loadCustomFields(taskId: string, listId?: string): Promise
   })
   try {
     const items = await v03Call('customFields.list', { taskId, ...(listId ? { listId } : {}) })
-    if (!api.isOpen(taskId) || read(v.customFieldsState)?.taskId !== taskId) return
+    if (generation !== customFieldsGeneration || !api.isOpen(taskId) || read(v.customFieldsState)?.taskId !== taskId) return
     update(v.customFieldsState, (cf) => (cf && cf.taskId === taskId ? { ...cf, items, loading: false, error: null } : cf))
   } catch (error) {
-    if (!api.isOpen(taskId) || read(v.customFieldsState)?.taskId !== taskId) return
+    if (generation !== customFieldsGeneration || !api.isOpen(taskId) || read(v.customFieldsState)?.taskId !== taskId) return
     update(v.customFieldsState, (cf) => (cf && cf.taskId === taskId ? { ...cf, loading: false, error: toErrorShape(error) } : cf))
   }
 }
@@ -335,6 +338,7 @@ function parseDateBound(raw: string): number | undefined | 'invalid' {
 }
 
 export async function loadTimeEntries(taskId: string, reset = true): Promise<void> {
+  const generation = ++timeEntriesGeneration
   const existing = read(v.timeEntriesState)
   const fromRaw = existing?.taskId === taskId ? existing.from : ''
   const toRaw = existing?.taskId === taskId ? existing.to : ''
@@ -381,7 +385,7 @@ export async function loadTimeEntries(taskId: string, reset = true): Promise<voi
       ...(to !== undefined ? { to } : {}),
       page
     })
-    if (!api.isOpen(taskId) || read(v.timeEntriesState)?.taskId !== taskId) return
+    if (generation !== timeEntriesGeneration || !api.isOpen(taskId) || read(v.timeEntriesState)?.taskId !== taskId) return
     update(v.timeEntriesState, (t) => {
       if (!t || t.taskId !== taskId) return t
       const seen = new Set(reset ? [] : t.entries.map((e) => e.id))
@@ -397,7 +401,7 @@ export async function loadTimeEntries(taskId: string, reset = true): Promise<voi
       }
     })
   } catch (error) {
-    if (!api.isOpen(taskId) || read(v.timeEntriesState)?.taskId !== taskId) return
+    if (generation !== timeEntriesGeneration || !api.isOpen(taskId) || read(v.timeEntriesState)?.taskId !== taskId) return
     update(v.timeEntriesState, (t) => (t && t.taskId === taskId ? { ...t, loading: false, error: toErrorShape(error) } : t))
   }
 }

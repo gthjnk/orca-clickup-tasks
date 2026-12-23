@@ -8,7 +8,7 @@ export interface TimeServiceDeps {
 }
 
 export class TimeService {
-  private inFlightCurrent: Promise<TimeEntryRef | null> | null = null
+  private inFlightCurrent: { tracker: Awaited<ReturnType<AuthService['tracker']>>; teamId: string; promise: Promise<TimeEntryRef | null> } | null = null
   private writes: Promise<void> = Promise.resolve()
 
   constructor(private readonly deps: TimeServiceDeps) {}
@@ -25,10 +25,14 @@ export class TimeService {
 
   /** The authenticated user's running timer, or null. Concurrent panel reads share one ClickUp call. */
   async current(): Promise<TimeEntryRef | null> {
-    this.inFlightCurrent ??= this.readCurrent().finally(() => {
-      this.inFlightCurrent = null
+    const { tracker, teamId } = await this.deps.auth.session()
+    const inFlight = this.inFlightCurrent
+    if (inFlight && inFlight.tracker === tracker && inFlight.teamId === teamId) return inFlight.promise
+    const promise = tracker.getRunningTimeEntry(teamId).finally(() => {
+      if (this.inFlightCurrent?.promise === promise) this.inFlightCurrent = null
     })
-    return this.inFlightCurrent
+    this.inFlightCurrent = { tracker, teamId, promise }
+    return promise
   }
 
   /**
@@ -89,10 +93,6 @@ export class TimeService {
     return { ok: true }
   }
 
-  private async readCurrent(): Promise<TimeEntryRef | null> {
-    const { tracker, teamId } = await this.deps.auth.session()
-    return tracker.getRunningTimeEntry(teamId)
-  }
 }
 
 function validateEntry(taskId: string, start: number, durationMs: number, description: string): void {
