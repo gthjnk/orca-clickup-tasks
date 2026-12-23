@@ -6,7 +6,7 @@ A ClickUp integration for [Orca](https://orca.dev): your ClickUp tasks in Orca's
 
 ## Features
 
-- A sidebar panel listing the ClickUp tasks assigned to you, grouped by status, with priority and due date.
+- A sidebar panel listing the ClickUp tasks assigned to you, grouped by status, with priority and due date. Large lists expose partial results and Load more instead of silently stopping.
 - Filters and presets (search, List, priority, due, created today, no time estimate) and sorting by due date, priority or last update.
 - **Browse** any Space › Folder › List of your ClickUp Workspace, with “Show closed” and paging.
 - **Create** a top-level task in the open Browse List: name, Markdown description, priority, due date and assign-to-me.
@@ -22,7 +22,7 @@ A ClickUp integration for [Orca](https://orca.dev): your ClickUp tasks in Orca's
 ```sh
 orca plugin install gthjnk/orca-clickup-tasks --json
 # or pin a version tag
-orca plugin install gthjnk/orca-clickup-tasks@v0.2.0 --json
+orca plugin install gthjnk/orca-clickup-tasks@v0.3.0 --json
 ```
 
 The plugin runs code, so the first install exits with `approval_required` and prints an `--approve` fingerprint. Review the [permissions](#permissions) below, then re-run the same command with `--approve <fingerprint>`.
@@ -77,12 +77,12 @@ Orca shows these when you approve the plugin. Nothing beyond this list is reques
 ## Limitations
 
 - Personal API token, not OAuth; one ClickUp account/Workspace selection at a time.
-- No custom-field editing or create-time custom fields.
-- Time tracking supports the current timer only; no manual entries or entry-history editing.
+- Custom-field editing for supported ClickUp field types, with read-only handling for unsupported or restricted fields.
+- Time tracking includes the current timer, paginated history, manual entries, and supported edit/delete actions.
 - No automatic ClickUp status/comment synchronization when an agent finishes, no Orca automations, and no polling.
 - Orca Tasks-page integration is still unavailable upstream (`contributes.taskSources` is reserved; see [stablyai/orca#26281](https://github.com/stablyai/orca/issues/26281)).
-- The plugin does not delete workspaces, stop agents, or resume agent sessions.
-- ClickUp allows about 100 requests a minute; refresh is disabled briefly if you hit the limit.
+- The plugin does not delete workspaces. Agent stop/resume controls appear only when the Orca host exposes supported mutation APIs.
+- ClickUp allows about 100 requests a minute. Safe GETs use bounded retry/backoff, while mutations are never retried automatically.
 
 ## Development
 

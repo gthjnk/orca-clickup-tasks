@@ -39,7 +39,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         agentLaunch: true
       }
     },
-    '0.2.0',
+    '0.3.0',
     clipboard
   )
 

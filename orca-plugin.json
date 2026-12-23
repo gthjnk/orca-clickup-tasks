@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "clickup-tasks",
   "name": "ClickUp Tasks",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "ClickUp in Orca's sidebar: browse and edit tasks, create tasks, track time, and start linked Orca workspaces with coding agents.",
   "author": {
     "name": "Gia Thinh",
