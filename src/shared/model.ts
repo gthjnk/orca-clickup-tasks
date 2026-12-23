@@ -260,6 +260,8 @@ export interface TaskListResult {
   loadedPages?: number
   loadedTaskCount?: number
   nextPage?: number | null
+  ceilingReached?: boolean
+  ceilingMessage?: string | null
   /** Epoch ms of the ClickUp fetch these tasks came from. */
   fetchedAt: number
   /** True when the cache is older than the refresh window; the panel may ask for a refresh. */

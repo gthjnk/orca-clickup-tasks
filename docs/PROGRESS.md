@@ -1,6 +1,6 @@
 # Implementation progress
 
-_Last updated: 2026-12-18 09:39 +07 · branch `feat/orca-workflows-time-tracking` · target `v0.2.0`_
+_Historical implementation note from 2026-12-18. Current release target is v0.3.0._
 
 ## Current state
 
@@ -114,11 +114,11 @@ Notes:
 Implementation, validation and visual review are complete. Do not tag, push or publish until the
 user explicitly asks for release/push.
 
-## Product limitations intentionally kept in v0.2
+## Product limitations intentionally kept in v0.3
 
 - Personal API token, not OAuth; one ClickUp account/Workspace selection at a time.
-- No custom-field editing or create-time custom fields.
-- Current timer only; no manual entries or time-entry history editing.
+- Custom-field writes are limited to supported, writable fields from the current List schema.
+- Time-entry history, manual entries, and supported edit/delete actions require ClickUp plan permissions.
 - No automatic ClickUp status/comment synchronization after agent completion.
 - No Orca Tasks-page integration (`contributes.taskSources` is still reserved upstream).
 - No workspace deletion, agent stopping/resuming, hooks, automations, status-bar counters or polling.

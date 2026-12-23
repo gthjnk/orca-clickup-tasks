@@ -35,7 +35,7 @@ export interface TaskTracker {
    */
   listMyTasks(teamId: string, userId: string, options?: { maxPages?: number }): Promise<TaskSummary[]>
   /** A single My Tasks page with continuation metadata. */
-  listMyTasksPage?(teamId: string, userId: string, page: number): Promise<{ tasks: TaskSummary[]; lastPage: boolean }>
+  listMyTasksPage?(teamId: string, userId: string, page: number): Promise<{ tasks: TaskSummary[]; lastPage: boolean; rawCount?: number }>
   /** One task with its markdown description, checklists, subtasks, assignees and attachments. */
   getTask(taskId: string): Promise<TaskDetail>
   /** Spaces of a Workspace the token can see (archived ones excluded). */
@@ -77,7 +77,7 @@ export interface TaskTracker {
   startTimeEntry(teamId: string, taskId: string): Promise<TimeEntryRef>
   /** Stops the authenticated user's running timer; answers the completed entry. */
   stopTimeEntry(teamId: string): Promise<TimeEntryRef>
-  listTimeEntries(teamId: string, taskId: string, options: { from?: number; to?: number; page: number }): Promise<TimeEntriesPage>
+  listTimeEntries(teamId: string, taskId: string, options: { from?: number; to?: number; page: number; userId?: string }): Promise<TimeEntriesPage>
   createTimeEntry(teamId: string, input: { taskId: string; start: number; durationMs: number; description: string }): Promise<TimeEntryHistory>
   updateTimeEntry(teamId: string, entryId: string, input: { taskId: string; start?: number; durationMs?: number; description?: string }): Promise<TimeEntryHistory>
   deleteTimeEntry(teamId: string, entryId: string): Promise<void>

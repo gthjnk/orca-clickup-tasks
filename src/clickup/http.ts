@@ -48,6 +48,10 @@ const MIN_RETRY_MS = 1000
 
 function responseRetryAfter(reset: string | null, retryAfter: string | null, now: number): number | null {
   if (retryAfter && /^\d+(?:\.\d+)?$/.test(retryAfter.trim())) return Math.max(0, Number(retryAfter) * 1000)
+  if (retryAfter) {
+    const date = Date.parse(retryAfter)
+    if (Number.isFinite(date)) return Math.max(0, date - now)
+  }
   const seconds = Number(reset)
   return reset && Number.isFinite(seconds) ? Math.max(0, seconds * 1000 - now) : null
 }
@@ -132,7 +136,9 @@ export function createClickUpHttp(options: ClickUpHttpOptions): ClickUpHttp {
 
     if (method === 'GET' && (status === 429 || status >= 500) && attempt < maxRetries) {
       const retryAfter = responseRetryAfter(resetHeader, retryAfterHeader, clock())
-      await wait(Math.min(4000, retryAfter ?? (100 * 2 ** attempt + Math.floor(Math.random() * 100))))
+      // A server supplied delay is authoritative. Only the locally generated backoff is bounded.
+      const fallback = Math.min(4000, 100 * 2 ** attempt + Math.floor(Math.random() * 100))
+      await wait(retryAfter ?? fallback)
       return request<T>(method, path, opts, attempt + 1)
     }
     const body = parseErrorBody(text)
@@ -142,12 +148,8 @@ export function createClickUpHttp(options: ClickUpHttpOptions): ClickUpHttp {
       throw new PluginError('auth_invalid', detail)
     }
     if (status === 429) {
-      const resetSeconds = Number(resetHeader)
-      const wait =
-        resetHeader !== null && resetHeader.trim() !== '' && Number.isFinite(resetSeconds)
-          ? resetSeconds * 1000 - clock()
-          : 0
-      throw new PluginError('rate_limited', 'ClickUp rate limit reached', Math.max(MIN_RETRY_MS, Math.ceil(wait)))
+      const serverWait = responseRetryAfter(resetHeader, retryAfterHeader, clock())
+      throw new PluginError('rate_limited', 'ClickUp rate limit reached', Math.max(MIN_RETRY_MS, Math.ceil(serverWait ?? 0)))
     }
     if (method !== 'GET' && (status === 401 || status === 403 || ecode.startsWith('ACCESS_'))) {
       throw new PluginError('forbidden', detail)

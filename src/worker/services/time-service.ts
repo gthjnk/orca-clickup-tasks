@@ -63,7 +63,7 @@ export class TimeService {
     if (options.from !== undefined && options.to !== undefined && options.from > options.to) throw new PluginError('invalid_input', 'from must be before to.')
     const page = options.page ?? 0
     if (!Number.isInteger(page) || page < 0 || page > 1000) throw new PluginError('invalid_input', 'Bad time-entry page.')
-    return this.deps.auth.session().then(({ tracker, teamId }) => tracker.listTimeEntries(teamId, taskId, { ...options, page }))
+    return this.deps.auth.session().then(({ tracker, teamId, userId }) => tracker.listTimeEntries(teamId, taskId, { ...options, page, userId }))
   }
 
   async create(input: { taskId: string; start: number; durationMs: number; description: string }): Promise<TimeEntryHistory> {

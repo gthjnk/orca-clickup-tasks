@@ -410,10 +410,19 @@ export class OrcaService {
   async lifecycle(taskId: string): Promise<WorkspaceLifecycleState> {
     if (!taskId) throw new PluginError('invalid_input', 'No task id.')
     const states = await this.links([taskId], true)
+    const link = (states[taskId] ?? []).find((row) => row.exists !== false)
+    const host = this.deps.host.supportsLifecycle?.() ?? { resume: false, stop: false }
     return {
       taskId,
       links: states[taskId] ?? [],
-      supported: { ...(this.deps.host.supportsLifecycle?.() ?? { resume: false, stop: false }), open: true, copyBranch: true, copyPath: true, forget: true }
+      supported: {
+        resume: host.resume,
+        stop: host.stop,
+        open: link !== undefined,
+        copyBranch: link?.branch != null,
+        copyPath: link?.path != null,
+        forget: link !== undefined
+      }
     }
   }
 

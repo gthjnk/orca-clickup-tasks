@@ -98,6 +98,15 @@ export class EditService {
   /** Creates a top-level task in a Browse List. Assigned-to-me creations enter the cached My Tasks list. */
   async createTask(listId: string, input: TaskCreateInput): Promise<TaskDetail> {
     const { tracker, userId } = await this.deps.auth.session()
+    if (input.customFields && Object.keys(input.customFields).length > 0) {
+      const definitions = await tracker.listCustomFields(listId)
+      for (const [id, value] of Object.entries(input.customFields)) {
+        const field = definitions.find((candidate) => candidate.id === id)
+        if (!field) throw new PluginError('invalid_input', `Unknown custom field "${id}".`)
+        if (field.readOnly) throw new PluginError('forbidden', `Custom field "${field.name}" is read-only.`)
+        validateCustomValue(field.type, value, field.options)
+      }
+    }
     const created = await tracker.createTask(listId, input)
     if (created.assignees.some((person) => person.id === userId)) await this.deps.cache.upsertTask(toSummary(created))
     this.deps.post('tasks.changed', { fetchedAt: this.deps.clock() })

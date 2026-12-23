@@ -35,7 +35,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         workspaceRead: true,
         workspaceWrite: true,
         workspaceCreate: true,
-        agentRead: true,
+        agentRead: orca.api.major > 1 || (orca.api.major === 1 && orca.api.minor >= 10),
         agentLaunch: true
       }
     },

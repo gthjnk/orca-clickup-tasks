@@ -42,7 +42,7 @@ export class TaskService {
   /** Shared in-flight reads by key, so a double expand or double open costs one ClickUp call. */
   private readonly pending = new Map<string, Promise<unknown>>()
   /** Recently fetched details, so a caller passing `reuse` gets what tasks.get just fetched. */
-  private readonly myTaskPages = new Map<string, { tasks: TaskSummary[]; nextPage: number | null; truncated: boolean; loadedPages: number }>()
+  private readonly myTaskPages = new Map<string, { tasks: TaskSummary[]; nextPage: number | null; truncated: boolean; loadedPages: number; ceilingReached?: boolean }>()
   private readonly recent = new Map<string, { at: number; task: TaskDetail }>()
 
   constructor(private readonly deps: TaskServiceDeps) {
@@ -191,6 +191,10 @@ export class TaskService {
       await this.fetchList()
       return this.loadMore(teamId, page, false)
     }
+    if (current.loadedPages >= 20) {
+      current.ceilingReached = true
+      return { tasks: current.tasks, fetchedAt: this.deps.clock(), stale: false, truncated: true, loadedPages: current.loadedPages, loadedTaskCount: current.tasks.length, nextPage: null, ceilingReached: true, ceilingMessage: 'Safety limit reached. Refresh to restart pagination.' }
+    }
     if (current.nextPage === null || page < current.loadedPages) return { tasks: current.tasks, fetchedAt: this.deps.clock(), stale: false, truncated: current.truncated, loadedPages: current.loadedPages, loadedTaskCount: current.tasks.length, nextPage: current.nextPage }
     const key = `mytasks:${teamId}:${page}`
     const result = await this.shared(key, async () => {
@@ -219,12 +223,29 @@ export class TaskService {
 
   private async fetchList(): Promise<TaskListResult> {
     const { tracker, teamId, userId } = await this.deps.auth.session()
-    const tasks = await tracker.listMyTasks(teamId, userId)
+    let tasks: TaskSummary[]
+    let truncated = false
+    let loadedPages = 1
+    if (tracker.listMyTasksPage) {
+      tasks = []
+      for (let page = 0; page < 5; page++) {
+        const result = await tracker.listMyTasksPage(teamId, userId, page)
+        tasks.push(...result.tasks)
+        loadedPages = page + 1
+        if (result.lastPage) break
+        if (page === 4) truncated = true
+      }
+    } else {
+      tasks = await tracker.listMyTasks(teamId, userId)
+      loadedPages = Math.max(1, Math.ceil(tasks.length / 100))
+      truncated = tasks.length >= 500
+    }
     const fetchedAt = this.deps.clock()
     await this.deps.cache.writeTasks(teamId, fetchedAt, tasks)
     this.deps.post('tasks.changed', { fetchedAt })
-    this.myTaskPages.set(teamId, { tasks, nextPage: tasks.length >= 500 ? 5 : null, truncated: tasks.length >= 500, loadedPages: Math.max(1, Math.ceil(tasks.length / 100)) })
-    return { tasks, fetchedAt, stale: false, truncated: tasks.length >= 500, loadedPages: Math.max(1, Math.ceil(tasks.length / 100)), loadedTaskCount: tasks.length, nextPage: tasks.length >= 500 ? 5 : null }
+    const ceilingReached = truncated && loadedPages >= 20
+    this.myTaskPages.set(teamId, { tasks, nextPage: truncated ? loadedPages : null, truncated, loadedPages, ceilingReached })
+    return { tasks, fetchedAt, stale: false, truncated, loadedPages, loadedTaskCount: tasks.length, nextPage: truncated ? loadedPages : null, ceilingReached, ceilingMessage: ceilingReached ? 'Safety limit reached. Refresh to restart pagination.' : null }
   }
 }
 

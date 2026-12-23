@@ -51,7 +51,7 @@ export function createClickUpTracker(http: ClickUpHttp): TaskTracker {
         query: { assignees: [userId], include_closed: false, subtasks: true, page }
       })
       const result = parseTaskPage(json)
-      return { tasks: result.tasks.map(mapTaskSummary), lastPage: result.lastPage === true || result.rawCount < PAGE_SIZE }
+      return { tasks: result.tasks.map(mapTaskSummary), rawCount: result.rawCount, lastPage: result.lastPage === true || result.rawCount < PAGE_SIZE }
     },
 
     async searchTasks(teamId, query, page) {
@@ -59,7 +59,7 @@ export function createClickUpTracker(http: ClickUpHttp): TaskTracker {
         query: { search: query, include_closed: true, subtasks: true, page }
       })
       const result = parseTaskPage(json)
-      return { tasks: result.tasks.map(mapTaskSummary), lastPage: result.lastPage === true || result.rawCount < PAGE_SIZE }
+      return { tasks: result.tasks.map(mapTaskSummary), rawCount: result.rawCount, lastPage: result.lastPage === true || result.rawCount < PAGE_SIZE }
     },
 
     async listMyTasks(teamId, userId, options) {
@@ -274,7 +274,7 @@ export function createClickUpTracker(http: ClickUpHttp): TaskTracker {
 
     async listTimeEntries(teamId, taskId, options) {
       const json = await http.request<unknown>('GET', `/team/${requireId(teamId, 'teamId')}/time_entries`, {
-        query: { task_id: taskId, ...(options.from === undefined ? {} : { start_date: options.from }), ...(options.to === undefined ? {} : { end_date: options.to }), page: options.page }
+        query: { task_id: taskId, ...(options.userId === undefined ? {} : { assignee: options.userId }), ...(options.from === undefined ? {} : { start_date: options.from }), ...(options.to === undefined ? {} : { end_date: options.to }), page: options.page }
       })
       const parsed = parseTimeEntries(json)
       return { entries: parsed.entries, page: options.page, lastPage: parsed.lastPage }

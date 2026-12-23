@@ -94,6 +94,13 @@ describe('EditService tags, checklist and subtasks', () => {
 })
 
 describe('EditService.createTask', () => {
+  test('rejects unknown create custom fields before mutation', async () => {
+    const w = world()
+    await w.auth.connect('pk')
+    await rejects(w.edit.createTask('L9', { name: 'bad', customFields: { unknown: 'x' } }), 'invalid_input')
+    assert.equal(w.tracker.count('createTask'), 0)
+  })
+
   test('creates in the chosen List and inserts assigned-to-me tasks into the cached list', async () => {
     const w = world()
     await w.auth.connect('pk')

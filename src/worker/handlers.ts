@@ -490,7 +490,7 @@ export function registerHandlers(orca: OrcaWorkerApi, s: Services): void {
   }))
   handle('tasks.bulkPatch', (input) => r('tasks.bulkPatch', async () => {
     const v = rejectUnknown(input, ['taskIds', 'action'], 'bulk patch')
-    const ids = idList(v.taskIds, 'taskIds')
+    const ids = [...new Set(idList(v.taskIds, 'taskIds'))]
     if (ids.length === 0 || ids.length > 100) throw new PluginError('invalid_input', 'Select between 1 and 100 tasks.')
     const action = parseBulkAction(v.action)
     const results: unknown[] = []
