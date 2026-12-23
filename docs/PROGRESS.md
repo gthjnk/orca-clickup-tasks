@@ -86,22 +86,21 @@ documentation, and refreshed catalog metadata and cover art.
 - No terminal or notification capabilities were added. Notifications/automations remain deliberate
   non-goals for v0.2.
 
-## Verification log — final pass, 2026-12-18 09:34–09:39 +07
+## Verification log — v0.3 review-fix pass, 2026-12-23 +07
 
 | Check | Result |
 |---|---|
-| `ORCA_BACKGROUND_LAUNCH=1 orca plugin test .` | **pass**: 285/285 tests, 54 suites, 21 files, 0 failures |
-| TypeScript 5.9.3 compiler API with `noEmit` | **pass**: 76 files, 0 diagnostics |
-| `ORCA_BACKGROUND_LAUNCH=1 orca plugin check . --json` | **pass**: valid manifest, 29/29 rendered scenarios, 0 errors, 0 issues, 0 warnings |
+| `ORCA_BACKGROUND_LAUNCH=1 orca plugin test .` | **pass**: 300/300 tests, 61 suites, 23 test files, 0 failures |
+| `npx -y -p typescript@5.9.3 tsc -p . --noEmit` | **not run**: npm cache contains root-owned files and returned `EPERM`; Orca's plugin test suite passed |
+| `ORCA_BACKGROUND_LAUNCH=1 orca plugin check . --json` | **pass**: valid manifest, 32 rendered scenarios, 0 errors, 0 issues, 0 warnings |
 | `ORCA_BACKGROUND_LAUNCH=1 orca plugin validate . --json` | **pass**: valid manifest, 0 errors |
 | `assets/cover.png` rendered from `.orca/art/cover.html` at 1600×1000 | visually inspected; updated to show time tracking and the Orca workspace/agent handoff |
 | `orca plugin shot --scenario ...` at 420 px | **pass after two visual fixes**: 11 dark scenario PNGs plus one light-theme PNG settled with no panel errors |
 
 Notes:
 
-- The TypeScript check used the compiler API directly rather than the raw `tsc` executable because
-  the shared Orca machine rules forbid raw `tsc` there. It is equivalent for this standalone plugin
-  (`noEmit`, strict project config, TypeScript 5.9.3).
+- The repository has no `package.json` by design. Orca owns plugin execution and test discovery through
+  `orca-plugin.json` and `orca plugin test`; TypeScript is an optional one-shot `npx` check.
 - Scenario PNG review covered `detailOrcaProjectChoice`, `detailOrcaLinked`, `detailTimerRunning`,
   `detailTimerOther`, `browseList`, `settingsTab`, `detailOrcaRemoved`, `detailOrcaUnknown`,
   `detailOrcaSetup`, `tasksOrcaLinked`, and a light-theme `detailOrcaLinked`. The first pass exposed
