@@ -19,6 +19,7 @@ import type { OrcaService } from './services/orca-service'
 import type { TimeService } from './services/time-service'
 import type { EditService } from './services/edit-service'
 import { toSummary, type TaskService } from './services/task-service'
+import type { DiagnosticsService } from './services/diagnostics-service'
 
 export interface Services {
   auth: AuthService
@@ -31,6 +32,7 @@ export interface Services {
   clock: () => number
   post: PanelPoster
   log: (message: string) => void
+  diagnostics: DiagnosticsService
 }
 
 /**
@@ -41,13 +43,19 @@ export async function respond<T>(
   log: (m: string) => void,
   name: string,
   work: () => Promise<T>,
-  onAuthInvalid?: () => Promise<void>
+  onAuthInvalid?: () => Promise<void>,
+  diagnostics?: DiagnosticsService,
+  clock: () => number = Date.now
 ): Promise<Result<T>> {
+  const started = clock()
   try {
-    return { ok: true, value: await work() }
+    const value = await work()
+    diagnostics?.record(name, clock() - started)
+    return { ok: true, value }
   } catch (error) {
     if (!(error instanceof PluginError)) log(`${name} failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
     const shape = toErrorShape(error)
+    diagnostics?.record(name, clock() - started, shape.code)
     if (shape.code === 'auth_invalid' && name !== 'auth.connect' && onAuthInvalid) {
       await onAuthInvalid().catch((e: unknown) => log(`invalidate failed: ${String(e)}`))
     }
@@ -420,7 +428,7 @@ function parseBulkAction(value: unknown): { kind: string; value?: unknown; mode?
 }
 
 export function registerHandlers(orca: OrcaWorkerApi, s: Services): void {
-  const r = <T>(name: string, work: () => Promise<T>) => respond(s.log, name, work, () => s.auth.invalidate())
+  const r = <T>(name: string, work: () => Promise<T>) => respond(s.log, name, work, () => s.auth.invalidate(), s.diagnostics, s.clock)
   const handle = orca.panels.handle.bind(orca.panels)
 
   handle('auth.state', () => r('auth.state', () => s.auth.state()))
@@ -633,6 +641,8 @@ export function registerHandlers(orca: OrcaWorkerApi, s: Services): void {
       return { ok: true as const }
     })
   )
+  handle('diagnostics.bundle', () => r('diagnostics.bundle', () => s.diagnostics.bundle()))
+  handle('diagnostics.copy', () => r('diagnostics.copy', () => s.diagnostics.copy()))
 }
 
 export type { JsonValue }

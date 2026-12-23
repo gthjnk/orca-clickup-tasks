@@ -13,6 +13,7 @@ import { TaskService } from './worker/services/task-service'
 import { CacheStore } from './worker/stores/cache-store'
 import { LinkStore } from './worker/stores/link-store'
 import { PrefsStore } from './worker/stores/prefs-store'
+import { DiagnosticsService } from './worker/services/diagnostics-service'
 import './protocol'
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -23,6 +24,24 @@ export default function activate(orca: OrcaWorkerApi): void {
   const prefs = new PrefsStore(kv)
   const cache = new CacheStore(kv)
   const links = new LinkStore(kv)
+  const clipboard = systemClipboard()
+  const diagnostics = new DiagnosticsService(
+    cache,
+    clock,
+    {
+      apiMajor: orca.api.major,
+      apiMinor: orca.api.minor,
+      featureFlags: {
+        workspaceRead: true,
+        workspaceWrite: true,
+        workspaceCreate: true,
+        agentRead: true,
+        agentLaunch: true
+      }
+    },
+    '0.2.0',
+    clipboard
+  )
 
   const auth = new AuthService({
     secrets: secretStore(orca),
@@ -40,7 +59,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     prefs,
     links,
     tasks,
-    clipboard: systemClipboard(),
+    clipboard,
     post,
     clock,
     redactSecrets: (text) => auth.redactToken(text),
@@ -58,9 +77,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     edit,
     time,
     orca: orcaService,
-    clipboard: systemClipboard(),
+    clipboard,
     clock,
     post,
-    log: (m) => orca.log(m)
+    log: (m) => orca.log(m),
+    diagnostics
   })
 }

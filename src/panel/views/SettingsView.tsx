@@ -126,9 +126,15 @@ function Data() {
         <Button variant="outline" size="sm" disabled={saving} onPress={() => void st.clearCache()}>
           Clear cached tasks
         </Button>
+        <Button variant="outline" size="sm" disabled={saving} onPress={() => void st.copyDiagnostics()}>
+          Copy redacted diagnostics
+        </Button>
       </Row>
       <Text size="xs" muted>
         Your token and Workspace choice are kept.
+      </Text>
+      <Text size="xs" muted>
+        Diagnostics stay local and contain only plugin and host health data.
       </Text>
     </Section>
   )

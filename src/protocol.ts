@@ -3,6 +3,7 @@
 // Every output is a Result envelope (src/shared/errors.ts): Orca would turn a thrown custom error
 // code into 'action_failed'. src/panel/api.ts unwraps it.
 import type { Result } from './shared/errors'
+import type { DiagnosticBundle } from './worker/services/diagnostics-service'
 import type {
   AuthState,
   ChecklistAction,
@@ -140,6 +141,10 @@ declare module 'orca' {
     'clipboard.copyTaskUrl': { input: { url: string }; output: Result<{ ok: true }> }
     /** Drops cached tasks, statuses and the Browse tree (not the token or Workspace choice), then posts 'tasks.changed'. */
     'cache.clear': { output: Result<{ ok: true }> }
+    /** Builds a redacted local support bundle. This never contacts ClickUp. */
+    'diagnostics.bundle': { output: Result<DiagnosticBundle> }
+    /** Builds and copies the same redacted bundle to the local clipboard. */
+    'diagnostics.copy': { output: Result<{ ok: true }> }
   }
 
   interface PluginPanelEvents {

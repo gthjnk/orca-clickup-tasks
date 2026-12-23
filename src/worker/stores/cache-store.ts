@@ -119,6 +119,12 @@ export class CacheStore {
     return { fetchedAt: e.fetchedAt, tasks: e.tasks }
   }
 
+  /** Timestamp of the task cache without exposing any cached task content. */
+  async latestFetchedAt(): Promise<number | null> {
+    const e = await this.readEntry()
+    return e?.fetchedAt ?? null
+  }
+
   async writeTasks(teamId: string, fetchedAt: number, tasks: TaskSummary[]): Promise<void> {
     await this.enqueueWrite(async () => {
       const entry: TasksEntry = { teamId, fetchedAt, tasks }
